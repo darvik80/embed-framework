@@ -121,6 +121,8 @@ Full API reference and usage examples: **[Developer Manual](docs/embed-framework
 
 `MqttService` owns reconnect: state machine + `esp_timer` using `CONFIG_EMBED_MQTT_MAX_RETRY` and `CONFIG_EMBED_MQTT_RECONNECT_INTERVAL_MS`. esp-mqtt **auto-reconnect is disabled** so the two policies do not fight.
 
+**MQTT 5.0 topic aliases** are on by default (`CONFIG_EMBED_MQTT_PROTOCOL_5`): the device announces `CONFIG_EMBED_MQTT_TOPIC_ALIAS_MAX` inbound and aliases its own publishes through an `CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX`-entry table that is rebuilt on every reconnect. Brokers without MQTT 5.0 (RabbitMQ's MQTT plugin) need `CONFIG_EMBED_MQTT_PROTOCOL_5=n`.
+
 Incoming payloads larger than `MqttMessageReceived::payload` capacity (1400) are truncated with a warning log.
 
 ## OTA

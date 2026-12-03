@@ -81,8 +81,18 @@ target_include_directories(test_cogitor_rpc PRIVATE
 )
 target_link_libraries(test_cogitor_rpc PRIVATE unity cjson)
 
+add_executable(test_topic_alias_map
+    test_topic_alias_map.cpp
+)
+target_include_directories(test_topic_alias_map PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../components/embed_core/include"
+    "${unity_SOURCE_DIR}/src"
+)
+target_link_libraries(test_topic_alias_map PRIVATE unity)
+
 enable_testing()
 add_test(NAME embed_primitives COMMAND test_embed_primitives)
+add_test(NAME topic_alias_map COMMAND test_topic_alias_map)
 add_test(NAME tb_telemetry COMMAND test_tb_telemetry)
 add_test(NAME tb_attributes COMMAND test_tb_attributes)
 add_test(NAME cogitor_attributes COMMAND test_cogitor_attributes)

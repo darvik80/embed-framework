@@ -174,6 +174,13 @@ private:
     // MQTT client lifecycle
     esp_err_t initMqttClient();
     void destroyMqttClient();
+
+    // Outbound MQTT 5 topic aliases. Heap-allocated because registry slots
+    // are limited to EMBED_SERVICE_SIZE bytes; the table is per connection.
+    struct TopicAliasTable;
+    TopicAliasTable* aliasTable_ = nullptr;
+    int publishWithAlias(const char* topic, const char* data, int len,
+                         int qos, bool retain);
 };
 
 } // namespace embed

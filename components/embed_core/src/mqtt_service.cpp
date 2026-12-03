@@ -3,11 +3,35 @@
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#if defined(CONFIG_MQTT_PROTOCOL_5)
+#include "mqtt5_client.h"
+#endif
 #include <cstring>
+#include <new>
+
+#if defined(CONFIG_MQTT_PROTOCOL_5) && defined(CONFIG_EMBED_MQTT_PROTOCOL_5) && \
+    CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX > 0
+#include "embed_core/topic_alias_map.hpp"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#endif
 
 namespace embed {
 
 static const char* TAG = "MqttService";
+
+#if defined(CONFIG_MQTT_PROTOCOL_5) && defined(CONFIG_EMBED_MQTT_PROTOCOL_5) && \
+    CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX > 0
+// Full-style topics (iot/v1/{product}/{device}/up/...) pay for an alias;
+// short ones (v1/me/t) do not: the alias property costs more than the name.
+static constexpr size_t kAliasMinTopicLen = 8;
+static constexpr size_t kAliasTopicCapacity = 96;
+
+struct MqttService::TopicAliasTable {
+    TopicAliasMap<CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX, kAliasTopicCapacity> map;
+    SemaphoreHandle_t mutex = nullptr;
+};
+#endif
 
 MqttService::MqttService(MqttCredentials& credentials)
     : credentials_(&credentials) {}
@@ -170,6 +194,9 @@ esp_err_t MqttService::initMqttClient() {
     mqttCfg.network.disable_auto_reconnect = true;
     mqttCfg.network.timeout_ms = 5000;
     mqttCfg.session.keepalive = CONFIG_EMBED_MQTT_KEEPALIVE;
+#if defined(CONFIG_MQTT_PROTOCOL_5) && defined(CONFIG_EMBED_MQTT_PROTOCOL_5)
+    mqttCfg.session.protocol_ver = MQTT_PROTOCOL_V_5;
+#endif
 
     if (credentials_->willTopic() && credentials_->willMessage()) {
         mqttCfg.session.last_will.topic = credentials_->willTopic();
@@ -203,6 +230,38 @@ esp_err_t MqttService::initMqttClient() {
         return ESP_FAIL;
     }
 
+#if defined(CONFIG_MQTT_PROTOCOL_5) && defined(CONFIG_EMBED_MQTT_PROTOCOL_5)
+    // Advertise how many topic aliases the broker may use for downlinks.
+    // esp-mqtt resolves inbound aliases before raising MQTT_EVENT_DATA.
+    if (CONFIG_EMBED_MQTT_TOPIC_ALIAS_MAX > 0) {
+        esp_mqtt5_connection_property_config_t props = {};
+        props.topic_alias_maximum = CONFIG_EMBED_MQTT_TOPIC_ALIAS_MAX;
+        esp_err_t aliasErr = esp_mqtt5_client_set_connect_property(client_, &props);
+        if (aliasErr != ESP_OK) {
+            ESP_LOGW(TAG, "Topic alias max %d rejected: %s",
+                     CONFIG_EMBED_MQTT_TOPIC_ALIAS_MAX, esp_err_to_name(aliasErr));
+        } else {
+            ESP_LOGI(TAG, "MQTT 5.0, inbound topic alias max %d",
+                     CONFIG_EMBED_MQTT_TOPIC_ALIAS_MAX);
+        }
+    }
+#endif
+
+#if defined(CONFIG_MQTT_PROTOCOL_5) && defined(CONFIG_EMBED_MQTT_PROTOCOL_5) && \
+    CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX > 0
+    if (!aliasTable_) {
+        aliasTable_ = new (std::nothrow) TopicAliasTable();
+        if (aliasTable_) {
+            aliasTable_->mutex = xSemaphoreCreateMutex();
+        }
+        if (!aliasTable_ || !aliasTable_->mutex) {
+            ESP_LOGW(TAG, "Outbound topic aliases unavailable (out of memory)");
+            delete aliasTable_;
+            aliasTable_ = nullptr;
+        }
+    }
+#endif
+
     esp_err_t ret = esp_mqtt_client_register_event(
         client_, MQTT_EVENT_ANY, &mqttEventHandler, this);
     if (ret != ESP_OK) {
@@ -218,6 +277,15 @@ esp_err_t MqttService::initMqttClient() {
 }
 
 void MqttService::destroyMqttClient() {
+#if defined(CONFIG_MQTT_PROTOCOL_5) && defined(CONFIG_EMBED_MQTT_PROTOCOL_5) && \
+    CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX > 0
+    // Aliases die with their connection; drop the table for the next attempt.
+    if (aliasTable_) {
+        vSemaphoreDelete(aliasTable_->mutex);
+        delete aliasTable_;
+        aliasTable_ = nullptr;
+    }
+#endif
     if (client_) {
         esp_mqtt_client_stop(client_);
         esp_mqtt_client_destroy(client_);
@@ -316,12 +384,71 @@ int MqttService::publish(const char* topic, const char* data, int len,
         ESP_LOGE(TAG, "MQTT client not available");
         return -1;
     }
+#if defined(CONFIG_MQTT_PROTOCOL_5) && defined(CONFIG_EMBED_MQTT_PROTOCOL_5) && \
+    CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX > 0
+    if (aliasTable_) {
+        return publishWithAlias(topic, data, len, qos, retain);
+    }
+#endif
     int msgId = esp_mqtt_client_publish(client_, topic, data, len, qos, retain);
     if (msgId < 0) {
         ESP_LOGE(TAG, "Failed to publish to %s", topic);
     }
     return msgId;
 }
+
+#if defined(CONFIG_MQTT_PROTOCOL_5) && defined(CONFIG_EMBED_MQTT_PROTOCOL_5) && \
+    CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX > 0
+int MqttService::publishWithAlias(const char* topic, const char* data, int len,
+                                  int qos, bool retain) {
+    TopicAliasTable& table = *aliasTable_;
+    xSemaphoreTake(table.mutex, portMAX_DELAY);
+
+    // set_publish_property() stores a pointer that the next publish on this
+    // client consumes, so every publish has to run under the same lock. A
+    // zeroed property is parked on failures so a stale alias can never attach
+    // to an unrelated message.
+    static esp_mqtt5_publish_property_config_t noProperties = {};
+
+    TopicAliasMap<CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX, kAliasTopicCapacity>::
+        Assignment slot{};
+    if (isConnected() && topic != nullptr && std::strlen(topic) >= kAliasMinTopicLen) {
+        slot = table.map.assign(topic);
+    }
+
+    int msgId = -1;
+    if (slot.alias != 0) {
+        esp_mqtt5_publish_property_config_t props = {};
+        props.topic_alias = slot.alias;
+        if (esp_mqtt5_client_set_publish_property(client_, &props) == ESP_OK) {
+            // Registration PUBLISH carries the name; later ones send it empty.
+            msgId = esp_mqtt_client_publish(client_, slot.registerAlias ? topic : "",
+                                            data, len, qos, retain);
+            if (msgId >= 0 && slot.registerAlias) {
+                table.map.commit(slot.alias);
+            }
+        } else {
+            if (slot.registerAlias) {
+                table.map.reject(slot.alias);
+            }
+            ESP_LOGW(TAG, "Broker refused topic alias %u, publishing full topics",
+                     static_cast<unsigned>(slot.alias));
+        }
+    }
+    if (msgId < 0) {
+        if (slot.alias != 0) {
+            esp_mqtt5_client_set_publish_property(client_, &noProperties);
+        }
+        msgId = esp_mqtt_client_publish(client_, topic, data, len, qos, retain);
+    }
+
+    xSemaphoreGive(table.mutex);
+    if (msgId < 0) {
+        ESP_LOGE(TAG, "Failed to publish to %s", topic);
+    }
+    return msgId;
+}
+#endif
 
 int MqttService::subscribe(const char* topic, int qos) {
     if (!client_) {

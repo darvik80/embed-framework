@@ -1746,6 +1746,18 @@ extern "C" void app_main() {
 | `CONFIG_EMBED_MQTT_MAX_RETRY` | int | 5 | Max reconnect attempts |
 | `CONFIG_EMBED_MQTT_RECONNECT_INTERVAL_MS` | int | 5000 | Reconnect interval |
 | `CONFIG_EMBED_MQTT_KEEPALIVE` | int | 120 | Keepalive (seconds) |
+| `CONFIG_EMBED_MQTT_PROTOCOL_5` | bool | y | Negotiate MQTT 5.0 (n falls back to 3.1.1) |
+| `CONFIG_EMBED_MQTT_TOPIC_ALIAS_MAX` | int | 8 | Inbound topic alias ceiling announced in CONNECT (0 = off) |
+| `CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX` | int | 8 | Outbound topic alias table size per connection (0 = off) |
+
+**Topic aliases (MQTT 5.0).** When the broker grants a `Topic Alias Maximum` in
+CONNACK, `MqttService` replaces the repeated topic name in Full-style topics
+(≥ 8 bytes) with a 2-byte alias for the lifetime of the connection; the first
+PUBLISH of a topic still carries its name. The table is allocated with the
+client and dropped on every reconnect, so numbering always restarts from 1.
+Set `CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX` at or below the platform's
+`MQTT_TOPIC_ALIAS_MAX` (default 10). Brokers without MQTT 5.0 — RabbitMQ's MQTT
+plugin is 3.1.1-only — need `CONFIG_EMBED_MQTT_PROTOCOL_5=n`.
 
 ### Cogitor IoT (`cogitor_iot`)
 
