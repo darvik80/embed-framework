@@ -52,8 +52,8 @@ public:
     OpResult start(std::string_view name);
     OpResult stop(std::string_view name);
 
-    /// Schedule transport switch (~400 ms). Replies `scheduled`; IotService swaps
-    /// MQTT ↔ CoAP in a worker task (both linked in the image).
+    /// Persist transport to NVS and reboot (~400 ms). Soft in-place swap left
+    /// stale sockets/tasks; reboot loads only the chosen transport.
     OpResult setTransport(std::string_view transport);
 
     [[nodiscard]] Applet* find(std::string_view name);

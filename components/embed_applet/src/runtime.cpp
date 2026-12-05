@@ -313,43 +313,13 @@ OpResult Runtime::setTransport(std::string_view transport)
 void Runtime::transportSwitchTask(void* arg)
 {
     auto* self = static_cast<Runtime*>(arg);
+    // Let the RPC reply leave on the current session first.
     vTaskDelay(pdMS_TO_TICKS(400));
     const char* want = self->pendingTransport_;
-    ESP_LOGW(TAG, "transport.set → %s", want);
-
-    esp_err_t err = ESP_ERR_INVALID_STATE;
-    if (self->switchFn_) {
-        err = self->switchFn_(want, self->switchCtx_);
-    }
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "switchTransport(%s) failed: %s", want, esp_err_to_name(err));
-        self->transportPending_ = false;
-        // Keep previous active name; clear bad NVS wish.
-        embed::NvsStore nvs;
-        if (nvs.open(kNvsNs) == ESP_OK) {
-            nvs.setString(kNvsTransport, self->compiledTransport_);
-            nvs.commit();
-            nvs.close();
-        }
-        self->notifyChanged();
-        vTaskDelete(nullptr);
-        return;
-    }
-
-    for (size_t i = 0; i < self->slotCount_; ++i) {
-        auto* a = self->slots_[i].applet.get();
-        if (!a || a->role() != Role::Transport) {
-            continue;
-        }
-        if (std::strcmp(a->name(), want) == 0) {
-            (void)a->start();
-        } else if (a->state() == State::Running) {
-            (void)a->stop();
-        }
-    }
-    self->setActiveTransportName(want);
+    ESP_LOGW(TAG, "transport.set → %s (reboot)", want);
     self->transportPending_ = false;
-    self->notifyChanged();
+    // Full reboot: tear down MQTT/CoAP/libcoap completely; bootstrap reads NVS.
+    embed::scheduleReboot(200);
     vTaskDelete(nullptr);
 }
 

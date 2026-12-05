@@ -298,7 +298,19 @@ void startFactoryResetGpioWatch()
 
 void scheduleReboot(uint32_t delayMs)
 {
-    xTaskCreate(rebootTask, "reboot", 2048, reinterpret_cast<void*>(delayMs), 5, nullptr);
+    // ESP_LOG + esp_restart need headroom; 2 KiB overflowed under flash-encrypt.
+    // One-shot: ignore further scheduleReboot while a reboot task is already armed.
+    static TaskHandle_t handle = nullptr;
+    if (handle != nullptr) {
+        ESP_LOGW(TAG, "reboot already scheduled — ignore delay=%lu",
+                 static_cast<unsigned long>(delayMs));
+        return;
+    }
+    if (xTaskCreate(rebootTask, "reboot", 4096, reinterpret_cast<void*>(delayMs), 5,
+                    &handle) != pdPASS) {
+        handle = nullptr;
+        ESP_LOGE(TAG, "reboot task create failed");
+    }
 }
 
 #if defined(CONFIG_EMBED_CONFIG_RST_BURST_COUNT)

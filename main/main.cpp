@@ -296,15 +296,6 @@ private:
         if (data) cJSON_Delete(data);
     }
 
-    static void rebootTask(void* arg) {
-        const auto delayMs = reinterpret_cast<uintptr_t>(arg);
-        if (delayMs > 0) {
-            vTaskDelay(pdMS_TO_TICKS(delayMs));
-        }
-        ESP_LOGW("CogitorRpc", "Rebooting now");
-        esp_restart();
-    }
-
     static embed::LedStripService* leds() {
         return embed::ServiceRegistry::instance().getService<embed::LedStripService>();
     }
@@ -447,25 +438,12 @@ private:
             r = g = b = 0;
         }
 
-        ESP_LOGD("CogitorRpc", "set_led gpio=%d offset=%d length=%d rgb=%d,%d,%d",
-                 gpio, offset, length, r, g, b);
-
-        if (!strip->setRange(gpio, static_cast<uint16_t>(offset), static_cast<uint16_t>(length),
-                             static_cast<uint8_t>(r), static_cast<uint8_t>(g),
-                             static_cast<uint8_t>(b))) {
-            iot.respondRpc(id, 500, "led update failed");
-            return;
-        }
-
-        cJSON* data = cJSON_CreateObject();
-        cJSON_AddNumberToObject(data, "gpio", gpio);
-        cJSON_AddNumberToObject(data, "offset", offset);
-        cJSON_AddNumberToObject(data, "length", length);
-        cJSON_AddNumberToObject(data, "r", r);
-        cJSON_AddNumberToObject(data, "g", g);
-        cJSON_AddNumberToObject(data, "b", b);
-        cJSON_AddBoolToObject(data, "on", on);
-        replyJson(iot, id, 0, "ok", data);
+        (void)strip->setRange(gpio, static_cast<uint16_t>(offset), static_cast<uint16_t>(length),
+                              static_cast<uint8_t>(r), static_cast<uint8_t>(g),
+                              static_cast<uint8_t>(b));
+        // Always ACK (platform correlates by id) but keep payload tiny — UI can
+        // dump 32× set_led the instant /v1/r/cmd Observe registers.
+        iot.respondRpc(id, 0, "ok");
     }
 
     static void onReboot(cogitor::iot::IotService& iot,
@@ -478,9 +456,7 @@ private:
         if (delayMs > 60000) delayMs = 60000;
 
         iot.respondRpc(id, 0, "ok", "{\"rebooting\":true}");
-        xTaskCreate(rebootTask, "rpc_reboot", 2048,
-                    reinterpret_cast<void*>(static_cast<uintptr_t>(delayMs)),
-                    5, nullptr);
+        embed::scheduleReboot(static_cast<uint32_t>(delayMs));
     }
 
     static void onFactoryReset(cogitor::iot::IotService& iot,

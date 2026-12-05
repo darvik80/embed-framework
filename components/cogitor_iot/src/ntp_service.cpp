@@ -83,7 +83,8 @@ void NtpService::onNtpResponse(const NtpResponse& res, void* ctx)
     auto* self = static_cast<NtpService*>(ctx);
     if (!self->iot_) return;
 
-    if (self->pendingRequestId_ != res.requestId.c_str()) {
+    // CoAP may omit/echo id differently — accept empty id while one request pending.
+    if (!res.requestId.empty() && self->pendingRequestId_ != res.requestId.c_str()) {
         ESP_LOGW(TAG, "NTP response id=%s != pending=%s — ignoring",
                  res.requestId.c_str(),
                  self->pendingRequestId_.c_str());
@@ -91,13 +92,20 @@ void NtpService::onNtpResponse(const NtpResponse& res, void* ctx)
     }
 
     const int64_t deviceRecvTime = epochMs();
-    const int64_t rtt = deviceRecvTime - res.deviceSendTime;
-    if (rtt < 0 || rtt > 30000) {
-        ESP_LOGW(TAG, "NTP RTT out of range: %lld ms", static_cast<long long>(rtt));
-        return;
+    int64_t rtt = 0;
+    if (res.deviceSendTime > 0) {
+        rtt = deviceRecvTime - res.deviceSendTime;
+        if (rtt < 0 || rtt > 30000) {
+            ESP_LOGW(TAG, "NTP RTT out of range: %lld ms", static_cast<long long>(rtt));
+            return;
+        }
     }
 
-    // serverTime ≈ serverSendTime + RTT/2
+    // serverTime ≈ serverSendTime + RTT/2 (RTT=0 when only serverTime provided)
+    if (res.serverSendTime <= 0) {
+        ESP_LOGW(TAG, "NTP response missing serverSendTime");
+        return;
+    }
     const int64_t serverTime = res.serverSendTime + rtt / 2;
     const int64_t offset = serverTime - deviceRecvTime;
 

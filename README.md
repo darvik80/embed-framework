@@ -63,9 +63,9 @@ third_party/              libcoap (EXTRA_COMPONENT_DIRS)
 
 ### Transport switch
 
-Exactly one of `mqtt` / `coap` runs. RPC `applet` action `transport.set` schedules a deferred swap (~400 ms) so the reply can leave on the old session.
+Exactly one of `mqtt` / `coap` runs. RPC `applet` `transport.set` replies `scheduled`, then **reboots** (~400 ms) so the old transport is fully torn down; boot reads NVS and starts only the chosen one.
 
-![Transport switch: stop old, switch IotService, start new](docs/images/seq-transport-switch.png)
+![Transport switch: persist NVS then reboot](docs/images/seq-transport-switch.png)
 
 ### `iot` applet and cloud features
 

@@ -19,8 +19,7 @@ namespace {
 
 const char* TAG = "EmbedCoap";
 
-constexpr size_t kPathMax = 48;
-constexpr size_t kQueueDepth = 8;
+constexpr size_t kQueueDepth = 32; // set_led / RPC bursts on CoAP NSTART=1
 constexpr uint32_t kTickMs = 20;
 constexpr uint32_t kTaskStackBytes = 10 * 1024;
 constexpr UBaseType_t kTaskPriority = 5;
@@ -62,7 +61,7 @@ void addUintOption(coap_pdu_t* pdu, uint16_t number, uint32_t value)
 struct Client::Outgoing {
     Method method = Method::Post;
     uint16_t contentFormat = 0;
-    char path[kPathMax] = {};
+    char path[Client::kPathMax] = {};
     uint8_t* body = nullptr;   ///< owned until handed to libcoap (then nulled)
     size_t bodyLen = 0;
 
@@ -125,34 +124,109 @@ struct CoapCallbacks {
     }
 
     static coap_response_t onResponse(coap_session_t* session,
-                                      const coap_pdu_t* /*sent*/,
+                                      const coap_pdu_t* sent,
                                       const coap_pdu_t* received,
                                       const coap_mid_t /*mid*/)
     {
         Client* self = clientOf(session);
         if (!self || !received) return COAP_RESPONSE_OK;
 
-        // Observe notifications reuse the 1-byte token we set to the observe index.
+        const unsigned code = static_cast<unsigned>(coap_pdu_get_code(received));
         const coap_bin_const_t token = coap_pdu_get_token(received);
-        if (token.length != 1 || token.s[0] >= self->observeCount_) {
-            ESP_LOGD(TAG, "response code=%u (not an observe notification)",
-                     static_cast<unsigned>(coap_pdu_get_code(received)));
+
+        // Map Observe registration token (1-byte index) → path. Uplink uses 2-byte
+        // tokens. Some stacks may echo a longer token that still starts with our
+        // index — accept length>=1 when first byte is in range.
+        int obsIdx = -1;
+        if (token.length == 1 && token.s && token.s[0] < self->observeCount_) {
+            obsIdx = token.s[0];
+        }
+        // Fallback: any response carrying an Observe option against an open session
+        // is treated as notify on the first matching unsettled path (rare).
+        coap_opt_iterator_t opt_iter{};
+        const coap_opt_t* obsOpt =
+            coap_check_option(const_cast<coap_pdu_t*>(received), COAP_OPTION_OBSERVE, &opt_iter);
+        if (obsIdx < 0 && obsOpt && self->observeCount_ > 0) {
+            for (size_t i = 0; i < self->observeCount_; ++i) {
+                if (self->observeOk_[i]) {
+                    obsIdx = static_cast<int>(i);
+                    break;
+                }
+            }
+            if (obsIdx < 0) {
+                obsIdx = 0;
+            }
+            ESP_LOGW(TAG, "observe notify without our token (len=%u) — assume %s",
+                     static_cast<unsigned>(token.length), self->observe_[obsIdx].c_str());
+        }
+        if (obsIdx < 0) {
+            // Uplink CON reply (NTP, attr req, …). Prefer token→path map; fall
+            // back to Uri-Path from `sent` when libcoap still holds the request.
+            char pathBuf[Client::kPathMax] = {};
+            bool havePath = false;
+            if (token.length == 2 && token.s && token.s[0] == 0xC0) {
+                const uint16_t key = static_cast<uint16_t>(
+                    (static_cast<uint16_t>(token.s[0]) << 8) | token.s[1]);
+                for (size_t i = 0; i < Client::kPendingUplink; ++i) {
+                    if (self->pendingTok_[i] == key && self->pendingPath_[i][0]) {
+                        std::snprintf(pathBuf, sizeof(pathBuf), "%s", self->pendingPath_[i]);
+                        self->pendingPath_[i][0] = '\0';
+                        self->pendingTok_[i] = 0;
+                        havePath = true;
+                        break;
+                    }
+                }
+            }
+            if (!havePath && sent) {
+                coap_string_t* uri = coap_get_uri_path(sent);
+                if (uri && uri->s && uri->length > 0) {
+                    size_t off = (uri->s[0] == '/') ? 1u : 0u;
+                    const size_t n = uri->length > off ? uri->length - off : 0;
+                    if (n > 0 && n < sizeof(pathBuf)) {
+                        std::memcpy(pathBuf, uri->s + off, n);
+                        pathBuf[n] = '\0';
+                        havePath = true;
+                    }
+                    coap_delete_string(uri);
+                }
+            }
+            if (havePath && code >= 64 && code < 96) {
+                Notification note{};
+                note.path = pathBuf;
+                note.code = static_cast<uint8_t>(code);
+                size_t len = 0;
+                const uint8_t* data = nullptr;
+                if (coap_get_data(received, &len, &data) && data && len > 0) {
+                    note.payload.assign(reinterpret_cast<const char*>(data), len);
+                }
+                if (!note.payload.empty()) {
+                    ESP_LOGI(TAG, "uplink reply %s code=%u.%02u payload=%u",
+                             pathBuf, code >> 5, code & 0x1f,
+                             static_cast<unsigned>(note.payload.size()));
+                    self->onNotification.emit(note);
+                } else {
+                    ESP_LOGD(TAG, "uplink ack %s code=%u.%02u",
+                             pathBuf, code >> 5, code & 0x1f);
+                }
+            } else {
+                ESP_LOGD(TAG, "response code=%u token_len=%u path=%s",
+                         code, static_cast<unsigned>(token.length),
+                         havePath ? pathBuf : "-");
+            }
             return COAP_RESPONSE_OK;
         }
 
-        const size_t obsIdx = token.s[0];
-        const unsigned code = static_cast<unsigned>(coap_pdu_get_code(received));
-        // Drop 4.xx/5.xx (e.g. 4.04 Not Found on unknown Observe paths) — those are
-        // not downlink payloads. Only success class 2.xx continues.
+        // Drop 4.xx/5.xx (e.g. 4.04 Not Found on unknown Observe paths).
         if (code < 64 || code >= 96) { // 2.00=64 .. 2.31=95
             ESP_LOGW(TAG, "observe %s failed code=%u.%02u — will retry",
                      self->observe_[obsIdx].c_str(), code >> 5, code & 0x1f);
             self->observeOk_[obsIdx] = false;
-            self->observeRetryMs_ = nowMs() + 5000;
+            self->observeRetryMs_ = nowMs() + 1000;
             return COAP_RESPONSE_OK;
         }
 
         self->observeOk_[obsIdx] = true;
+        self->maybeEmitConnected(nowMs());
 
         Notification note{};
         note.path = self->observe_[obsIdx].c_str();
@@ -162,6 +236,10 @@ struct CoapCallbacks {
         const uint8_t* data = nullptr;
         if (coap_get_data(received, &len, &data) && data && len > 0) {
             note.payload.assign(reinterpret_cast<const char*>(data), len);
+        }
+        if (!note.payload.empty() && note.payload != "{}" && note.payload != "null") {
+            ESP_LOGD(TAG, "observe notify %s payload=%u", self->observe_[obsIdx].c_str(),
+                     static_cast<unsigned>(note.payload.size()));
         }
         // Registration ACK is often 2.05 + "{}" — still emit; transport filters empty.
         self->onNotification.emit(note);
@@ -192,13 +270,15 @@ Client::Client(const ClientConfig& config)
 Client::~Client()
 {
     stop();
+    flushQueue(queue_);
+    flushQueue(urgentQueue_);
     if (queue_) {
-        Outgoing* item = nullptr;
-        while (xQueueReceive(queue_, &item, 0) == pdTRUE) {
-            delete item;
-        }
         vQueueDelete(queue_);
         queue_ = nullptr;
+    }
+    if (urgentQueue_) {
+        vQueueDelete(urgentQueue_);
+        urgentQueue_ = nullptr;
     }
 }
 
@@ -227,6 +307,10 @@ bool Client::start()
         queue_ = xQueueCreate(kQueueDepth, sizeof(Outgoing*));
         if (!queue_) return false;
     }
+    if (!urgentQueue_) {
+        urgentQueue_ = xQueueCreate(kQueueDepth, sizeof(Outgoing*));
+        if (!urgentQueue_) return false;
+    }
 
     stop_ = false;
     running_ = true;
@@ -251,9 +335,10 @@ void Client::stop()
 }
 
 bool Client::request(Method method, std::string_view path, std::string_view body,
-                     uint16_t contentFormat)
+                     uint16_t contentFormat, bool urgent)
 {
-    if (!queue_ || !connected_ || path.size() >= kPathMax) return false;
+    QueueHandle_t q = urgent ? urgentQueue_ : queue_;
+    if (!q || !connected_ || path.size() >= kPathMax) return false;
 
     std::unique_ptr<Outgoing> item(new Outgoing());
     item->method = method;
@@ -267,11 +352,34 @@ bool Client::request(Method method, std::string_view path, std::string_view body
     }
 
     Outgoing* raw = item.get();
-    if (xQueueSend(queue_, &raw, 0) != pdTRUE) {
+    if (xQueueSend(q, &raw, 0) != pdTRUE) {
         return false;   // unique_ptr frees the item
     }
     item.release();
     return true;
+}
+
+size_t Client::outboundQueued() const
+{
+    size_t n = 0;
+    if (queue_) {
+        n += uxQueueMessagesWaiting(queue_);
+    }
+    if (urgentQueue_) {
+        n += uxQueueMessagesWaiting(urgentQueue_);
+    }
+    return n;
+}
+
+void Client::flushQueue(QueueHandle_t q)
+{
+    if (!q) {
+        return;
+    }
+    Outgoing* item = nullptr;
+    while (xQueueReceive(q, &item, 0) == pdTRUE) {
+        delete item;
+    }
 }
 
 void Client::taskEntry(void* arg)
@@ -327,8 +435,14 @@ void Client::run()
         }
         if (session_ && connected_ && now - lastPingMs_ >= pingIntervalMs_) {
             if (coap_session_send_ping(session_) == COAP_INVALID_MID) {
-                ESP_LOGW(TAG, "ping failed → reconnect");
-                dead_ = true;
+                ++pingFailCount_;
+                ESP_LOGW(TAG, "ping failed (%u/3)", static_cast<unsigned>(pingFailCount_));
+                if (pingFailCount_ >= 3) {
+                    ESP_LOGW(TAG, "ping failed ×3 → reconnect");
+                    dead_ = true;
+                }
+            } else {
+                pingFailCount_ = 0;
             }
             lastPingMs_ = now;
         }
@@ -336,18 +450,21 @@ void Client::run()
         if (connected_) {
             progressObservations(now);
             retryFailedObservations(now);
+            refreshRpcObserve(now);
         }
-        drainQueue();
+        // DTLS NSTART=1: hold uplink until r/cmd Observe is up + short quiet
+        // window, else platform session loses RPC Observe under telemetry burst.
+        if (connected_ && rpcObserveOk() && now >= uplinkHoldoffMs_) {
+            drainQueue();
+        }
         coap_io_process(ctx_, kTickMs);
     }
 
     if (session_) {
         teardownSession(nowMs(), 3);
     }
-    Outgoing* item = nullptr;
-    while (queue_ && xQueueReceive(queue_, &item, 0) == pdTRUE) {
-        delete item;
-    }
+    flushQueue(queue_);
+    flushQueue(urgentQueue_);
     coap_free_context(ctx_);
     ctx_ = nullptr;
     ESP_LOGI(TAG, "client task stopped");
@@ -398,25 +515,29 @@ void Client::beginConnect(uint64_t now)
 void Client::onEstablished(uint64_t now)
 {
     connected_ = true;
+    stateEmitted_ = false;
+    pingFailCount_ = 0;
     backoffMs_ = reconnectMinMs_;
     lastPingMs_ = now;
     observeOk_.fill(false);
     observeRetryMs_ = 0;
+    observesDeadlineMs_ = now + 20'000; // still require r/cmd (see maybeEmitConnected)
+    uplinkHoldoffMs_ = now + 60'000;    // until settle moves this earlier
+    nextRpcObserveRefreshMs_ = 0;
     ESP_LOGI(TAG, "CoAP session up (%s:%u)", host_.c_str(), static_cast<unsigned>(port_));
 
     observeNext_ = 0;
     nextObserveMs_ = now;
     subscribeObservations();
-
-    StateChanged st{};
-    st.connected = true;
-    onState.emit(st);
+    // Defer onState(connected) until Observe ACKs (or deadline) — see maybeEmitConnected.
 }
 
 void Client::teardownSession(uint64_t now, uint8_t reason)
 {
-    const bool wasConnected = connected_;
+    const bool wasConnected = stateEmitted_;
     connected_ = false;
+    stateEmitted_ = false;
+    observesDeadlineMs_ = 0;
     established_ = false;
     dead_ = false;
 
@@ -470,9 +591,106 @@ void Client::subscribeObservations()
     nextObserveMs_ = 0;
 }
 
+bool Client::allObservesOk() const
+{
+    if (observeCount_ == 0) {
+        return true;
+    }
+    if (observeNext_ < observeCount_) {
+        return false;
+    }
+    for (size_t i = 0; i < observeCount_; ++i) {
+        if (!observeOk_[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Client::rpcObserveOk() const
+{
+    for (size_t i = 0; i < observeCount_; ++i) {
+        if (observe_[i] == "v1/r/cmd") {
+            return observeOk_[i];
+        }
+    }
+    return observeCount_ == 0;
+}
+
+void Client::maybeEmitConnected(uint64_t now)
+{
+    if (stateEmitted_ || !connected_) {
+        return;
+    }
+    // Never soft-fail without RPC Observe — platform queues 32 downlinks otherwise.
+    if (!rpcObserveOk()) {
+        return;
+    }
+    const bool ready = allObservesOk();
+    const bool deadline = observesDeadlineMs_ != 0 && now >= observesDeadlineMs_;
+    if (!ready && !deadline) {
+        return;
+    }
+    if (!ready) {
+        ESP_LOGW(TAG, "Observe settle timeout — connected with non-RPC gaps");
+        for (size_t i = 0; i < observeCount_; ++i) {
+            if (!observeOk_[i]) {
+                ESP_LOGW(TAG, "  missing observe: %s", observe_[i].c_str());
+            }
+        }
+    } else {
+        ESP_LOGI(TAG, "all %u Observe registrations ACKed",
+                 static_cast<unsigned>(observeCount_));
+    }
+    stateEmitted_ = true;
+    uplinkHoldoffMs_ = now + 300; // let backlog notifies ACK before uplink
+    nextRpcObserveRefreshMs_ = now + 20'000;
+    StateChanged st{};
+    st.connected = true;
+    onState.emit(st);
+}
+
+void Client::refreshRpcObserve(uint64_t now)
+{
+    if (!session_ || !stateEmitted_ || observeNext_ < observeCount_) {
+        return;
+    }
+    if (nextRpcObserveRefreshMs_ != 0 && now < nextRpcObserveRefreshMs_) {
+        return;
+    }
+    int idx = -1;
+    for (size_t i = 0; i < observeCount_; ++i) {
+        if (observe_[i] == "v1/r/cmd") {
+            idx = static_cast<int>(i);
+            break;
+        }
+    }
+    if (idx < 0) {
+        return;
+    }
+    static const uint8_t kEmpty[1] = {0};
+    coap_pdu_t* pdu = coap_new_pdu(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, session_);
+    if (!pdu) {
+        nextRpcObserveRefreshMs_ = now + 2000;
+        return;
+    }
+    const uint8_t token = static_cast<uint8_t>(idx);
+    coap_add_token(pdu, 1, &token);
+    addPath(pdu, observe_[static_cast<size_t>(idx)]);
+    coap_add_option(pdu, COAP_OPTION_OBSERVE, 0, kEmpty);
+    if (coap_send(session_, pdu) == COAP_INVALID_MID) {
+        ESP_LOGW(TAG, "r/cmd Observe refresh send failed");
+        nextRpcObserveRefreshMs_ = now + 2000;
+        return;
+    }
+    ESP_LOGD(TAG, "r/cmd Observe refresh");
+    nextRpcObserveRefreshMs_ = now + 20'000;
+}
+
 void Client::progressObservations(uint64_t now)
 {
     if (!session_ || observeNext_ >= observeCount_ || now < nextObserveMs_) {
+        maybeEmitConnected(now);
         return;
     }
 
@@ -496,7 +714,8 @@ void Client::progressObservations(uint64_t now)
     ESP_LOGI(TAG, "observe %u/%u %s", static_cast<unsigned>(i + 1),
              static_cast<unsigned>(observeCount_), observe_[i].c_str());
     ++observeNext_;
-    nextObserveMs_ = now + 500; // space CON observes for DTLS NSTART
+    nextObserveMs_ = now + 750; // space CON observes for DTLS NSTART
+    maybeEmitConnected(now);
 }
 
 void Client::retryFailedObservations(uint64_t now)
@@ -504,16 +723,19 @@ void Client::retryFailedObservations(uint64_t now)
     if (!session_ || observeNext_ < observeCount_) {
         return; // initial wave still in progress
     }
+    maybeEmitConnected(now);
+    if (allObservesOk()) {
+        observeRetryMs_ = 0;
+        return;
+    }
     if (observeRetryMs_ != 0 && now < observeRetryMs_) {
         return;
     }
     static const uint8_t kEmpty[1] = {0};
-    bool anyPending = false;
     for (size_t i = 0; i < observeCount_; ++i) {
         if (observeOk_[i]) {
             continue;
         }
-        anyPending = true;
         coap_pdu_t* pdu = coap_new_pdu(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, session_);
         if (!pdu) {
             break;
@@ -527,22 +749,27 @@ void Client::retryFailedObservations(uint64_t now)
             break;
         }
         ESP_LOGI(TAG, "observe retry %s", observe_[i].c_str());
-        // One CON per pass — NSTART=1 on DTLS.
-        observeRetryMs_ = now + 5000;
+        // One CON per pass — NSTART=1 on DTLS. Retry sooner than before.
+        observeRetryMs_ = now + 1000;
         return;
     }
-    observeRetryMs_ = anyPending ? now + 5000 : 0;
 }
 
 void Client::drainQueue()
 {
+    // DTLS NSTART=1: one CON per tick. Prefer urgent (RPC r/res) over telemetry.
     Outgoing* item = nullptr;
-    while (queue_ && xQueueReceive(queue_, &item, 0) == pdTRUE) {
-        if (connected_ && session_) {
-            sendOutgoing(item);
-        } else {
-            delete item;   // not connected: drop (callers check isConnected())
-        }
+    if (urgentQueue_ && xQueueReceive(urgentQueue_, &item, 0) == pdTRUE) {
+        // ok
+    } else if (queue_ && xQueueReceive(queue_, &item, 0) == pdTRUE) {
+        // ok
+    } else {
+        return;
+    }
+    if (connected_ && session_) {
+        sendOutgoing(item);
+    } else {
+        delete item;
     }
 }
 
@@ -562,6 +789,12 @@ void Client::sendOutgoing(Outgoing* item)
     // 2-byte token: distinct length from the 1-byte observe tokens.
     const uint8_t token[2] = {0xC0, static_cast<uint8_t>(uplinkToken_++ & 0xFF)};
     coap_add_token(pdu, sizeof(token), token);
+    {
+        const size_t slot = pendingNext_++ % kPendingUplink;
+        pendingTok_[slot] = static_cast<uint16_t>(
+            (static_cast<uint16_t>(token[0]) << 8) | token[1]);
+        std::snprintf(pendingPath_[slot], sizeof(pendingPath_[slot]), "%s", item->path);
+    }
 
     addPath(pdu, item->path);
     if (item->contentFormat) {

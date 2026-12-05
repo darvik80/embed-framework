@@ -28,6 +28,7 @@ constexpr CoapObserve kObserves[] = {
     {Channel::RpcRequest, "v1/r/cmd"},
     {Channel::AttrUpdate, "v1/a/upd"},
     {Channel::OtaUpdate, "v1/o/upd"},
+    // v1/n/res is MQTT-only — CoAP NTP is the POST /v1/ntp response body (4.04 if Observed).
 };
 
 /// CoAP uplink path when it differs from MQTT channelPath().
@@ -122,7 +123,12 @@ int CoapTransport::send(Channel ch, std::string_view json, int /*qos*/, bool /*r
         path = "v1/";
         path += channelPath(ch);
     }
-    if (!client_->request(embed::coap::Method::Post, path, json, kJsonContentFormat)) {
+    const bool urgent = (ch == Channel::RpcResponse);
+    // Under set_led floods, drop non-RPC uplink rather than bury r/res.
+    if (!urgent && client_->outboundQueued() >= 24) {
+        return -1;
+    }
+    if (!client_->request(embed::coap::Method::Post, path, json, kJsonContentFormat, urgent)) {
         return -1;
     }
     return 0;
@@ -140,6 +146,15 @@ bool CoapTransport::classify(std::string_view resourcePath, Channel& out)
             out = obs.channel;
             return true;
         }
+    }
+    // Uplink POST replies (path echoed from the request PDU) + MQTT-style paths.
+    if (path == "v1/ntp" || path == "ntp" || path == "v1/n/res" || path == "n/res") {
+        out = Channel::NtpResponse;
+        return true;
+    }
+    if (path == "v1/a/req" || path == "a/req") {
+        out = Channel::AttrResponse;
+        return true;
     }
     return false;
 }

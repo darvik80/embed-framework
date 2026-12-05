@@ -81,8 +81,11 @@ public:
 
     /// Queue a CON request (copies `body`). Returns false when not connected,
     /// the queue is full, or the path is too long. `contentFormat` 0 = none.
+    /// `urgent` uses a priority queue (RPC responses) drained before telemetry.
     bool request(Method method, std::string_view path, std::string_view body,
-                 uint16_t contentFormat = 0);
+                 uint16_t contentFormat = 0, bool urgent = false);
+
+    [[nodiscard]] size_t outboundQueued() const;
 
     embed::Signal<StateChanged> onState;
     embed::Signal<Notification> onNotification;
@@ -99,6 +102,8 @@ private:
     uint32_t reconnectMinMs_;
     uint32_t reconnectMaxMs_;
 
+    static constexpr size_t kPathMax = 48;
+
     std::array<std::string, kMaxObserve> observe_{};
     std::array<bool, kMaxObserve> observeOk_{}; ///< true after 2.xx Observe ACK
     size_t observeCount_ = 0;
@@ -106,11 +111,17 @@ private:
     uint64_t nextObserveMs_ = 0;
     uint64_t observeRetryMs_ = 0;         ///< next retry for missing Observe ACKs
 
-    QueueHandle_t queue_ = nullptr;
+    QueueHandle_t queue_ = nullptr;       ///< telemetry / heartbeat / attrs
+    QueueHandle_t urgentQueue_ = nullptr; ///< RPC responses (drained first)
     TaskHandle_t task_ = nullptr;
     volatile bool stop_ = false;
     volatile bool running_ = false;       ///< true while the client task is alive
     volatile bool connected_ = false;
+    bool stateEmitted_ = false;           ///< onState(connected) after Observe settle
+    uint64_t observesDeadlineMs_ = 0;     ///< fail-open if Observe ACKs stall
+    uint64_t uplinkHoldoffMs_ = 0;        ///< quiet window after Observe settle
+    uint64_t nextRpcObserveRefreshMs_ = 0;
+    uint8_t pingFailCount_ = 0;           ///< reconnect only after consecutive ping fails
 
     // Owned by the client task only.
     coap_context_t* ctx_ = nullptr;
@@ -122,6 +133,11 @@ private:
     uint64_t nextConnectMs_ = 0;
     uint32_t backoffMs_ = 0;
     uint16_t uplinkToken_ = 0;
+    /// Map 2-byte uplink tokens → request path (libcoap `sent` may be null).
+    static constexpr size_t kPendingUplink = 16;
+    std::array<char[kPathMax], kPendingUplink> pendingPath_{};
+    std::array<uint16_t, kPendingUplink> pendingTok_{};
+    size_t pendingNext_ = 0;
 
     static void taskEntry(void* arg);
     void run();
@@ -133,8 +149,13 @@ private:
     void subscribeObservations();
     void progressObservations(uint64_t now);
     void retryFailedObservations(uint64_t now);
+    [[nodiscard]] bool allObservesOk() const;
+    [[nodiscard]] bool rpcObserveOk() const;
+    void maybeEmitConnected(uint64_t now);
+    void refreshRpcObserve(uint64_t now);
     void drainQueue();
     void sendOutgoing(Outgoing* item);
+    void flushQueue(QueueHandle_t q);
 
     friend struct CoapCallbacks;   ///< libcoap C callbacks, defined in coap_client.cpp
 };

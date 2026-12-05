@@ -397,9 +397,15 @@ void IotService::handleMessage(Channel ch, std::string_view payload)
             cJSON* a = cJSON_GetObjectItemCaseSensitive(root, "deviceSendTime");
             cJSON* b = cJSON_GetObjectItemCaseSensitive(root, "serverRecvTime");
             cJSON* c = cJSON_GetObjectItemCaseSensitive(root, "serverSendTime");
+            cJSON* st = cJSON_GetObjectItemCaseSensitive(root, "serverTime");
             if (cJSON_IsNumber(a)) res.deviceSendTime = static_cast<int64_t>(a->valuedouble);
             if (cJSON_IsNumber(b)) res.serverRecvTime = static_cast<int64_t>(b->valuedouble);
             if (cJSON_IsNumber(c)) res.serverSendTime = static_cast<int64_t>(c->valuedouble);
+            // CoAP shorthand: {"serverTime":…} — treat as serverSendTime.
+            if (res.serverSendTime == 0 && cJSON_IsNumber(st)) {
+                res.serverSendTime = static_cast<int64_t>(st->valuedouble);
+                if (res.serverRecvTime == 0) res.serverRecvTime = res.serverSendTime;
+            }
             cJSON_Delete(root);
         }
         onNtpResponse.emit(res);
