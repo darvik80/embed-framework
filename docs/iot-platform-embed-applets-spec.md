@@ -543,7 +543,7 @@ RPC `cmd` предоставляет фильтрованный доступ к 
 | `400` | `invalid name`, `bad value`, `unknown property`, `bad line` | Неверные параметры |
 | `404` | `unknown builtin`, `not installed`, `unknown action`, `mqtt not built` | Объект, фабрика или действие отсутствуют |
 | `408` | timeout | Платформа не получила ответ вовремя |
-| `409` | `already exists`, `refs > 0`, `out of memory`, `use transport.set`, `transport applet` | Конфликт состояния |
+| `409` | `already exists`, `refs > 0`, `out of memory`, `use transport.set`, `transport applet`, `always on` | Конфликт состояния |
 | `422` | `chunk crc mismatch`, `file crc mismatch`, `size mismatch` | Повреждение или неполнота передаваемых данных |
 | `500` | `config write failed`, `write_begin failed`, `write_chunk failed`, `write_end failed` | Ошибка устройства или SPIFFS |
 | `503` | `rpc applet is not running`, `applet runtime busy` | Требуемый runtime временно недоступен |
