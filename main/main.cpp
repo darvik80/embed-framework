@@ -3,16 +3,27 @@
 #include "embed_core/wifi_service.hpp"
 #include "embed_core/metrics_service.hpp"
 #include "embed_core/mqtt_credentials.hpp"
-#include "embed_core/mqtt_service.hpp"
 #include "embed_core/nvs_store.hpp"
 #include "embed_core/device_settings.hpp"
 #include "embed_core/firmware_slot.hpp"
 #include "cogitor_iot/cogitor_iot.hpp"
-#include "cogitor_iot/mqtt_transport.hpp"
-#include "cogitor_iot/coap_transport.hpp"
 #include "embed_applet/embed_applet.hpp"
-#include "embed_script_lua/embed_script_lua.hpp"
+#if EMBED_APPLET_HAS_MQTT
+#include "embed_core/mqtt_service.hpp"
+#include "cogitor_iot/mqtt_transport.hpp"
+#endif
+#if EMBED_APPLET_HAS_COAP
+#include "cogitor_iot/coap_transport.hpp"
+#endif
+#if EMBED_APPLET_HAS_LUA
+#include "embed_lua/embed_lua.hpp"
+#endif
+#if EMBED_APPLET_HAS_WASM
+#include "embed_wasm/embed_wasm.hpp"
+#endif
+#if EMBED_APPLET_HAS_LED
 #include "embed_extra/led_strip_service.hpp"
+#endif
 
 #include "esp_tls.h"
 #include "esp_log.h"
@@ -651,53 +662,112 @@ extern "C" void app_main() {
 
     const bool mqttOk = !portal && cogitorCreds && cogitorCreds->isValid();
     if (mqttOk) {
-        ESP_LOGI(TAG, "Cogitor MQTT client_id=%s uri=%s style=%s",
+        ESP_LOGI(TAG, "Cogitor client_id=%s mqtt_uri=%s style=%s",
                  cogitorCreds->clientId(), cogitorCreds->brokerUri(),
                  cogitorCreds->topicStyle() == cogitor::iot::TopicStyle::Short
                      ? "short"
                      : "full");
-#ifdef CONFIG_EMBED_COGITOR_IOT_TRANSPORT_COAP
-        // CoAP: no MqttService. Exactly one transport is active per device.
-        registry.createService<cogitor::iot::IotService>(
-            *cogitorCreds, std::make_unique<cogitor::iot::CoapTransport>(*cogitorCreds));
+
+        // Boot transport: NVS applets/transport, else Kconfig default among
+        // transports compiled in (menuconfig Embed Applets).
+        static char transportPref[8] = {};
+#if EMBED_APPLET_HAS_COAP && (defined(CONFIG_EMBED_COGITOR_IOT_BOOT_COAP) || \
+                              defined(CONFIG_EMBED_COGITOR_IOT_TRANSPORT_COAP))
+        std::snprintf(transportPref, sizeof(transportPref), "coap");
+#elif EMBED_APPLET_HAS_MQTT
+        std::snprintf(transportPref, sizeof(transportPref), "mqtt");
 #else
-        registry.createService<embed::MqttService>(*cogitorCreds);
-        registry.createService<cogitor::iot::IotService>(
-            *cogitorCreds, std::make_unique<cogitor::iot::MqttTransport>(*cogitorCreds));
+        std::snprintf(transportPref, sizeof(transportPref), "coap");
 #endif
+        {
+            embed::NvsStore nvs;
+            char pref[8]{};
+            if (nvs.open("applets", NVS_READONLY) == ESP_OK &&
+                nvs.getString("transport", pref, sizeof(pref))) {
+#if EMBED_APPLET_HAS_MQTT
+                if (std::strcmp(pref, "mqtt") == 0) {
+                    std::snprintf(transportPref, sizeof(transportPref), "mqtt");
+                }
+#endif
+#if EMBED_APPLET_HAS_COAP
+                if (std::strcmp(pref, "coap") == 0) {
+                    std::snprintf(transportPref, sizeof(transportPref), "coap");
+                }
+#endif
+            }
+            nvs.close();
+        }
+#if EMBED_APPLET_HAS_COAP && EMBED_APPLET_HAS_MQTT
+        if (std::strcmp(transportPref, "coap") == 0 && !cogitorCreds->hasDtlsPsk()) {
+            ESP_LOGW(TAG, "NVS/Kconfig want coap but no DTLS-PSK — falling back to mqtt");
+            std::snprintf(transportPref, sizeof(transportPref), "mqtt");
+        }
+#elif EMBED_APPLET_HAS_COAP
+        if (!cogitorCreds->hasDtlsPsk()) {
+            ESP_LOGE(TAG, "CoAP-only build but no DTLS-PSK in credentials");
+        }
+#endif
+
+        const bool useCoap = std::strcmp(transportPref, "coap") == 0;
+#if EMBED_APPLET_HAS_MQTT
+        auto* mqtt = registry.createService<embed::MqttService>(*cogitorCreds);
+        if (useCoap && mqtt) {
+            mqtt->setBrokerEnabled(false);
+        }
+#endif
+#if EMBED_APPLET_HAS_COAP
+        if (useCoap) {
+            registry.createService<cogitor::iot::IotService>(
+                *cogitorCreds, std::make_unique<cogitor::iot::CoapTransport>(*cogitorCreds));
+        } else
+#endif
+#if EMBED_APPLET_HAS_MQTT
+        {
+            registry.createService<cogitor::iot::IotService>(
+                *cogitorCreds, std::make_unique<cogitor::iot::MqttTransport>(*cogitorCreds));
+        }
+#else
+        {
+            ESP_LOGE(TAG, "no compiled transport for pref=%s", transportPref);
+        }
+#endif
+
+#if EMBED_APPLET_HAS_METRICS
         registry.createService<cogitor::iot::MetricsTelemetryBridge>();
+#endif
+#if EMBED_APPLET_HAS_OTA
         registry.createService<cogitor::iot::OtaService>();
+#endif
         registry.createService<cogitor::iot::NtpService>();
         registry.createService<cogitor::iot::LogService>();
         registry.createService<cogitor::iot::DeviceInfo>();
         registry.createService<CogitorRpcDemo>();
 
-        // P4/P5: applet runtime (SPIFFS + builtins + Lua scripts + RPC).
         auto& applets = embed::applet::Runtime::instance();
         if (applets.mountStorage() != ESP_OK) {
             ESP_LOGW(TAG, "SPIFFS /storage mount failed — script install unavailable");
         }
-#ifdef CONFIG_EMBED_LED_STRIP
-        embed::applet::registerDefaultBuiltins(applets, true);
-#else
-        embed::applet::registerDefaultBuiltins(applets, false);
+        embed::applet::registerDefaultBuiltins(applets);
+#if EMBED_APPLET_HAS_LUA
+        embed::script::registerLuaScriptAdopter(applets);
 #endif
-        embed::script::discoverAndAdoptScripts(applets);
-#ifdef CONFIG_EMBED_COGITOR_IOT_TRANSPORT_COAP
-        applets.bootstrap("coap");
-#else
-        applets.bootstrap("mqtt");
+#if EMBED_APPLET_HAS_WASM
+        embed::script::registerWasmScriptAdopter(applets);
 #endif
+        applets.bootstrap(transportPref);
         if (auto* iot = registry.getService<cogitor::iot::IotService>()) {
             cogitor::iot::registerAppletRpc(*iot);
         }
+        ESP_LOGI(TAG, "boot transport=%s (compiled mqtt=%d coap=%d lua=%d wasm=%d)",
+                 transportPref, EMBED_APPLET_HAS_MQTT, EMBED_APPLET_HAS_COAP,
+                 EMBED_APPLET_HAS_LUA, EMBED_APPLET_HAS_WASM);
     } else if (!portal) {
         ESP_LOGW(TAG,
                  "Cogitor creds missing — config HTTP on STA; "
                  "or hold BOOT to open SoftAP portal");
     }
 
-#ifdef CONFIG_EMBED_LED_STRIP
+#if EMBED_APPLET_HAS_LED
     registry.createService<embed::LedStripService>();
 #endif
     registry.createService<MonitorService>();

@@ -100,9 +100,11 @@ private:
     uint32_t reconnectMaxMs_;
 
     std::array<std::string, kMaxObserve> observe_{};
+    std::array<bool, kMaxObserve> observeOk_{}; ///< true after 2.xx Observe ACK
     size_t observeCount_ = 0;
     size_t observeNext_ = 0;              ///< staggered Observe registration index
     uint64_t nextObserveMs_ = 0;
+    uint64_t observeRetryMs_ = 0;         ///< next retry for missing Observe ACKs
 
     QueueHandle_t queue_ = nullptr;
     TaskHandle_t task_ = nullptr;
@@ -130,6 +132,7 @@ private:
     void scheduleRetry(uint64_t now);
     void subscribeObservations();
     void progressObservations(uint64_t now);
+    void retryFailedObservations(uint64_t now);
     void drainQueue();
     void sendOutgoing(Outgoing* item);
 

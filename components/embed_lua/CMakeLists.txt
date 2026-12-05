@@ -1,38 +1,19 @@
 idf_component_register(
     SRCS
-        "src/lapi.c"
-        "src/lauxlib.c"
-        "src/lbaselib.c"
-        "src/lcode.c"
-        "src/lcorolib.c"
-        "src/lctype.c"
-        "src/ldblib.c"
-        "src/ldebug.c"
-        "src/ldo.c"
-        "src/ldump.c"
-        "src/lfunc.c"
-        "src/lgc.c"
-        "src/linit.c"
-        "src/llex.c"
-        "src/lmathlib.c"
-        "src/lmem.c"
-        "src/lobject.c"
-        "src/lopcodes.c"
-        "src/lparser.c"
-        "src/lstate.c"
-        "src/lstring.c"
-        "src/lstrlib.c"
-        "src/ltable.c"
-        "src/ltablib.c"
-        "src/ltm.c"
-        "src/lundump.c"
-        "src/lutf8lib.c"
-        "src/lvm.c"
-        "src/lzio.c"
+        "src/bindings.cpp"
+        "src/lua_applet.cpp"
     INCLUDE_DIRS
         "include"
+    REQUIRES
+        embed
+        embed_applet
+        lua54
+        embed_core
+        cjson
+        freertos
+        log
+        spiffs
 )
 
-# Embedded: no stdio/os/package loaders (liolib/loslib/loadlib omitted).
-target_compile_definitions(${COMPONENT_LIB} PUBLIC LUA_USE_C89)
-target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-error -Wno-format -Wno-unused-function)
+target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_20)
+target_compile_options(${COMPONENT_LIB} PRIVATE -fno-exceptions)

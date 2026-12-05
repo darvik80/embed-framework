@@ -1,6 +1,14 @@
 #include "cogitor_iot/cogitor_iot_service.hpp"
 #include "cogitor_iot/rpc_params.hpp"
 #include "cogitor_iot/rpc_registry.hpp"
+#include "embed_applet/modules.hpp"
+
+#if EMBED_APPLET_HAS_COAP
+#include "cogitor_iot/coap_transport.hpp"
+#endif
+#if EMBED_APPLET_HAS_MQTT
+#include "cogitor_iot/mqtt_transport.hpp"
+#endif
 
 #include "embed/registry.hpp"
 #include "cJSON.h"
@@ -9,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <string>
 
 namespace cogitor::iot {
 
@@ -42,11 +51,79 @@ void IotService::start()
 
 void IotService::stop()
 {
-    transport_->stop();
+    if (transport_) {
+        transport_->stop();
+    }
     transportConnectedSlot_.disconnect();
     transportDisconnectedSlot_.disconnect();
     transportMessageSlot_.disconnect();
     ESP_LOGI(TAG, "Stopped");
+}
+
+esp_err_t IotService::switchTransport(std::string_view name)
+{
+    if (!credentials_ || switching_) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (name != "mqtt" && name != "coap") {
+        return ESP_ERR_INVALID_ARG;
+    }
+#if !EMBED_APPLET_HAS_MQTT
+    if (name == "mqtt") {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+#endif
+#if !EMBED_APPLET_HAS_COAP
+    if (name == "coap") {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+#endif
+    if (transport_ && name == transport_->name()) {
+        return ESP_OK;
+    }
+#if EMBED_APPLET_HAS_COAP
+    if (name == "coap" && !credentials_->hasDtlsPsk()) {
+        ESP_LOGE(TAG, "switchTransport coap: no DTLS-PSK");
+        return ESP_ERR_INVALID_STATE;
+    }
+#endif
+
+    switching_ = true;
+    ESP_LOGW(TAG, "switchTransport %s → %s",
+             transport_ ? transport_->name() : "none",
+             std::string(name).c_str());
+
+    transportConnectedSlot_.disconnect();
+    transportDisconnectedSlot_.disconnect();
+    transportMessageSlot_.disconnect();
+    if (transport_) {
+        transport_->stop();
+        transport_.reset();
+    }
+    onDisconnected.emit(IotDisconnected{});
+
+#if EMBED_APPLET_HAS_MQTT
+    if (name == "mqtt") {
+        transport_ = std::make_unique<MqttTransport>(*credentials_);
+    } else
+#endif
+#if EMBED_APPLET_HAS_COAP
+    if (name == "coap") {
+        transport_ = std::make_unique<CoapTransport>(*credentials_);
+    } else
+#endif
+    {
+        switching_ = false;
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
+    transportConnectedSlot_.connect(transport_->onConnected);
+    transportDisconnectedSlot_.connect(transport_->onDisconnected);
+    transportMessageSlot_.connect(transport_->onMessage);
+    transport_->start();
+
+    switching_ = false;
+    return ESP_OK;
 }
 
 std::string IotService::allocRequestId()

@@ -23,7 +23,7 @@ app_main
  ├─ embed_core      WiFi, MQTT (как есть), NVS, factory reset, firmware_slot
  ├─ embed_coap      (новый) CoAP поверх UDP+DTLS-PSK, Observe, Block, ping
  ├─ embed_applet    (новый) runtime апплетов: builtin-фабрика, lifecycle, script-engine интерфейс
- ├─ embed_script_lua (новый) Lua 5.4 + биндинги embed.*
+ ├─ embed_lua (новый) Lua 5.4 + биндинги embed.*
  └─ cogitor_iot     протокол Cogitor: транспорт-биндинг MQTT/CoAP, RPC-конверт,
                     RPC applet, каталог и проверка подписей, OTA, NTP, логи
 ```
@@ -171,7 +171,7 @@ embed.on_attr(key, fn)                     -- v1/a/upd
 | **P2** | `IotTransport`: MQTT через абстракцию, регресс | — | MQTT без изменений поведения |
 | **P3** | `embed_coap`: полный CoAP | P1, P2 | CoAP-сессия с платформой |
 | **P4** | `embed_applet` + builtin + RPC `applet` (list, info, status, create, destroy, start, stop, restart, transport.set) | P2 | Вкладка Applets работает на builtin |
-| **P5** | `embed_script_lua`: runtime, биндинги, install, remove, config | P1, P4 | Script-апплет установлен по URL и работает |
+| **P5** | `embed_lua`: runtime, биндинги, install, remove, config | P1, P4 | Script-апплет установлен по URL и работает |
 | **P6** | Интеграция с платформой по ТЗ, приёмка §11 ТЗ | P3, P5, команда платформы | Приёмка |
 | **P7** | WASM (опционально) | P5 | По необходимости |
 
@@ -182,7 +182,7 @@ P0 и P1 можно начинать сразу. P2 — после решени�
 * `partitions_ota.csv`: добавить раздел `nvs_keys` (ключи NVS encryption для `fctry`) и флаг `encrypted` для `storage` (SPIFFS). Требуется перепрошивка по USB — dev-устройства, миграция не нужна.
 * `sdkconfig.defaults`: секция Secure Boot и flash encryption (после проверки имён ключей).
 * `main/main.cpp`: регистрация builtin-фабрики и `applet` RPC. Порядок в `app_main` не меняется: `checkCrashLoopRollback` остаётся раньше сервисов.
-* Новые компоненты: `embed_coap`, `embed_applet`, `embed_script_lua`.
+* Новые компоненты: `embed_coap`, `embed_applet`, `embed_lua`.
 * `components/cogitor_iot/`: `IotTransport`, `applet_rpc`, `applet_catalog` (проверка подписей).
 * `docs/`: этот план и ТЗ платформы; после реализации — обновить `embed-framework-manual.md` и `ota.md`.
 
@@ -303,12 +303,12 @@ vs_key или генерируются при первой загрузке. Б�
 * `IotService` принимает `std::unique_ptr<IotTransport>`. Сервисы NTP, DeviceInfo и OTA подписываются на `IotConnected`.
 
 **P3: CoAP over DTLS-PSK (выполнено на проде, `Main/esp32-s3-coap`).**
-* Клиент: `components/embed_coap` (`embed::coap::Client`) поверх вендорного libcoap 4.3.5 (`components/embed_libcoap`).
+* Клиент: `components/embed_coap` (`embed::coap::Client`) поверх вендорного libcoap 4.3.5 (`third_party/libcoap`).
 * Транспорт: `CoapTransport` (`cogitor_iot/coap_transport.hpp`), выбирается `CONFIG_EMBED_COGITOR_IOT_TRANSPORT_COAP`.
 * Проверено: DTLS-PSK handshake, `CoAP session up`, Observe-подписки, телеметрия через CoAP, 150 с без перезагрузок.
 * Для работы на платформе нужен `dtls_psk_enabled` у устройства (включается на стороне платформы).
 
-**Правки в вендорном libcoap (отличаются от upstream 4.3.5):**
+**Правки в вендорном libcoap (`third_party/libcoap`, отличаются от upstream 4.3.5):**
 * `coap_mbedtls.c`: в путях чтения/отправки после handshake добавлен эмит `COAP_EVENT_DTLS_CONNECTED` (иначе клиент не видит подключение).
 * `coap_mutex_internal.h`: ветка `ESP_PLATFORM` с FreeRTOS recursive mutex (вместо заглушки). Используется только при `COAP_THREAD_SAFE=1`.
 
@@ -331,8 +331,8 @@ vs_key или генерируются при первой загрузке. Б�
 * `cogitor_iot/applet_rpc.cpp`: method `applet` — list/info/status/create/destroy/start/stop/restart/transport.set/config-*.
 * `DeviceInfo` публикует `features` (`applets`, `transport-mqtt`, `transport-coap`), `apps`, `transport`.
 
-**P5 — `embed_script_lua` (выполнено, базовый runtime).**
-* Vendored Lua 5.4.9 в `components/embed_lua` (без `liolib`/`loslib`/`loadlib`).
+**P5 — `embed_lua` (выполнено, базовый runtime).**
+* Vendored Lua 5.4.9 в `third_party/lua54` (без `liolib`/`loslib`/`loadlib`); runtime — `components/embed_lua`.
 * `LuaApplet`: свой FreeRTOS task, лимит аллокатора 64 КБ, count-hook, `embed.*` ABI v1 (log, publish_telemetry, report_attr, config, every, on_attr, rpc_register stub).
 * `install` / `install-status` / `install-abort` / `remove`: HTTPS download, SHA-256 always; ECDSA optional (`CONFIG_EMBED_APPLET_REQUIRE_SIGNATURE`, default n until platform keys).
 

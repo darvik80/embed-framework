@@ -43,6 +43,9 @@ public:
     /// Print nested value (object/array/string/number) as JSON text.
     bool getJson(const char* key, std::string& out) const;
 
+    /// Whole params object as JSON (`{}` if empty/invalid).
+    [[nodiscard]] std::string dump() const;
+
 private:
     cJSON* root_ = nullptr;
 

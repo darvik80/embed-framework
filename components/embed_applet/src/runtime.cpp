@@ -1,4 +1,5 @@
 #include "embed_applet/runtime.hpp"
+#include "embed_applet/modules.hpp"
 
 #include "embed_core/device_settings.hpp"
 #include "embed_core/nvs_store.hpp"
@@ -32,6 +33,12 @@ void Runtime::setReportCallback(ReportFn fn, void* ctx)
     reportCtx_ = ctx;
 }
 
+void Runtime::setTransportSwitchHook(TransportSwitchFn fn, void* ctx)
+{
+    switchFn_ = fn;
+    switchCtx_ = ctx;
+}
+
 void Runtime::notifyChanged()
 {
     if (reportFn_) {
@@ -59,6 +66,15 @@ bool Runtime::registerFactory(std::unique_ptr<Factory> factory)
     return true;
 }
 
+bool Runtime::registerScriptAdopter(ScriptAdoptFn fn)
+{
+    if (!fn || scriptAdopterCount_ >= kMaxScriptAdopters) {
+        return false;
+    }
+    scriptAdopters_[scriptAdopterCount_++] = fn;
+    return true;
+}
+
 bool Runtime::adopt(std::unique_ptr<Applet> applet)
 {
     if (!applet || slotCount_ >= kMaxInstances) {
@@ -69,6 +85,19 @@ bool Runtime::adopt(std::unique_ptr<Applet> applet)
     }
     slots_[slotCount_++].applet = std::move(applet);
     return true;
+}
+
+bool Runtime::adoptScript(std::string_view name)
+{
+    if (!isValidName(name) || find(name)) {
+        return false;
+    }
+    for (size_t i = 0; i < scriptAdopterCount_; ++i) {
+        if (scriptAdopters_[i] && scriptAdopters_[i](*this, name)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 Factory* Runtime::findFactory(std::string_view name)
@@ -259,20 +288,56 @@ OpResult Runtime::restart(std::string_view name)
     return start(name);
 }
 
+void Runtime::setActiveTransportName(const char* name)
+{
+    if (!name || !name[0]) {
+        return;
+    }
+    std::snprintf(compiledTransport_, sizeof(compiledTransport_), "%s", name);
+}
+
 OpResult Runtime::setTransport(std::string_view transport)
 {
     if (transport != "mqtt" && transport != "coap") {
         return {400, "invalid name", {}};
     }
+#if !EMBED_APPLET_HAS_MQTT
+    if (transport == "mqtt") {
+        return {404, "mqtt not built", {}};
+    }
+#endif
+#if !EMBED_APPLET_HAS_COAP
+    if (transport == "coap") {
+        return {404, "coap not built", {}};
+    }
+#endif
     if (transport == activeTransport() && !transportPending_) {
         return {0, "ok", {}};
     }
-    // v1 images link exactly one transport (Kconfig). Switching to the other
-    // requires a different firmware build — do not lie via NVS/reported.
-    if (transport != std::string_view(compiledTransport_)) {
-        return {409, "not linked in firmware", {}};
+    if (transportPending_) {
+        return {503, "applet runtime busy", {}};
     }
-    return {0, "ok", {}};
+    if (transport == "coap") {
+        // Soft pre-check: detailed PSK check happens in IotService::switchTransport.
+    }
+    if (!find(transport) && findFactory(transport)) {
+        (void)create(transport);
+    }
+    if (!find(transport)) {
+        return {404, "unknown builtin", {}};
+    }
+
+    embed::NvsStore nvs;
+    if (nvs.open(kNvsNs) == ESP_OK) {
+        nvs.setString(kNvsTransport, std::string(transport).c_str());
+        nvs.commit();
+        nvs.close();
+    }
+    std::snprintf(pendingTransport_, sizeof(pendingTransport_), "%.*s",
+                  static_cast<int>(transport.size()), transport.data());
+    transportPending_ = true;
+    xTaskCreate(transportSwitchTask, "applet_tx", 6144, this, 5, nullptr);
+    return {0, "scheduled", {}};
 }
 
 void Runtime::transportSwitchTask(void* arg)
@@ -280,28 +345,41 @@ void Runtime::transportSwitchTask(void* arg)
     auto* self = static_cast<Runtime*>(arg);
     vTaskDelay(pdMS_TO_TICKS(400));
     const char* want = self->pendingTransport_;
-    ESP_LOGW(TAG, "transport.set → %s (reboot to apply if not linked)", want);
-    // Same-image switch only when both transports are factories and the target
-    // instance exists. Otherwise reboot with NVS preference.
-    Applet* target = self->find(want);
-    Applet* current = nullptr;
+    ESP_LOGW(TAG, "transport.set → %s", want);
+
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    if (self->switchFn_) {
+        err = self->switchFn_(want, self->switchCtx_);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "switchTransport(%s) failed: %s", want, esp_err_to_name(err));
+        self->transportPending_ = false;
+        // Keep previous active name; clear bad NVS wish.
+        embed::NvsStore nvs;
+        if (nvs.open(kNvsNs) == ESP_OK) {
+            nvs.setString(kNvsTransport, self->compiledTransport_);
+            nvs.commit();
+            nvs.close();
+        }
+        self->notifyChanged();
+        vTaskDelete(nullptr);
+        return;
+    }
+
     for (size_t i = 0; i < self->slotCount_; ++i) {
         auto* a = self->slots_[i].applet.get();
-        if (a && a->role() == Role::Transport && a->state() == State::Running) {
-            current = a;
-            break;
+        if (!a || a->role() != Role::Transport) {
+            continue;
+        }
+        if (std::strcmp(a->name(), want) == 0) {
+            (void)a->start();
+        } else if (a->state() == State::Running) {
+            (void)a->stop();
         }
     }
-    if (target && current && target != current) {
-        (void)current->stop();
-        if (target->start() == ESP_OK) {
-            self->transportPending_ = false;
-            self->notifyChanged();
-            vTaskDelete(nullptr);
-            return;
-        }
-    }
-    embed::scheduleReboot(200);
+    self->setActiveTransportName(want);
+    self->transportPending_ = false;
+    self->notifyChanged();
     vTaskDelete(nullptr);
 }
 
@@ -373,58 +451,44 @@ void Runtime::discoverScripts()
         if (find(ent->d_name)) {
             continue;
         }
-        // Script adoption is filled by embed_script_lua via external hook:
-        // look for main.lua; if present, call registered script loader.
-        char path[128];
-        std::snprintf(path, sizeof(path), "%.64s/%.15s/main.lua", kAppsDir, ent->d_name);
-        struct stat st {};
-        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
-            continue;
+        if (adoptScript(ent->d_name)) {
+            ESP_LOGI(TAG, "adopted script %s", ent->d_name);
         }
-        ESP_LOGI(TAG, "found script dir %s (loader registers later)", ent->d_name);
     }
     closedir(dir);
 }
 
 void Runtime::bootstrap(const char* compiledTransport)
 {
-    // Ground truth = transport linked into this image (from main / IotTransport).
+    // Initial active transport = what main already started as IotTransport.
     if (compiledTransport && compiledTransport[0]) {
         std::snprintf(compiledTransport_, sizeof(compiledTransport_), "%s", compiledTransport);
     }
 
-    // Clear stale NVS preference left by older transport.set (e.g. "mqtt" while
-    // firmware is CoAP-only) so reported.transport.active cannot lie.
+    // Persist active name; both mqtt and coap applets exist for transport.set.
     embed::NvsStore nvs;
-    char pref[8]{};
     if (nvs.open(kNvsNs) == ESP_OK) {
-        if (nvs.getString(kNvsTransport, pref, sizeof(pref)) && pref[0] &&
-            std::strcmp(pref, compiledTransport_) != 0) {
-            ESP_LOGW(TAG, "NVS transport=%s ignored; firmware linked %s", pref,
-                     compiledTransport_);
-            nvs.setString(kNvsTransport, compiledTransport_);
-            nvs.commit();
-        }
+        nvs.setString(kNvsTransport, compiledTransport_);
+        nvs.commit();
         nvs.close();
     }
 
-    // Only the linked transport applet is running; the other stays missing/stopped.
     for (size_t i = 0; i < factoryCount_; ++i) {
         auto* f = factories_[i].get();
         if (!f || f->role() != Role::Transport) {
             continue;
         }
+        if (!find(f->name())) {
+            (void)create(f->name());
+        }
+        Applet* tx = find(f->name());
+        if (!tx) {
+            continue;
+        }
         if (std::strcmp(f->name(), compiledTransport_) == 0) {
-            if (!find(f->name())) {
-                (void)create(f->name());
-            }
-            if (Applet* tx = find(f->name())) {
-                (void)tx->start();
-            }
-        } else if (Applet* other = find(f->name())) {
-            if (other->state() == State::Running) {
-                (void)other->stop();
-            }
+            (void)tx->start();
+        } else if (tx->state() == State::Running) {
+            (void)tx->stop();
         }
     }
 
@@ -553,13 +617,49 @@ std::string Runtime::featuresReportedJson() const
 {
     cJSON* arr = cJSON_CreateArray();
     cJSON_AddItemToArray(arr, cJSON_CreateString("applets"));
+#if EMBED_APPLET_HAS_MQTT
     cJSON_AddItemToArray(arr, cJSON_CreateString("transport-mqtt"));
+#endif
+#if EMBED_APPLET_HAS_COAP
     cJSON_AddItemToArray(arr, cJSON_CreateString("transport-coap"));
+#endif
+#if EMBED_APPLET_HAS_LUA || EMBED_APPLET_HAS_WASM
+    // Gate for platform script editor (open / edit / install).
+    cJSON_AddItemToArray(arr, cJSON_CreateString("script"));
+#endif
+#if EMBED_APPLET_HAS_LUA
+    cJSON_AddItemToArray(arr, cJSON_CreateString("lang:lua"));
+#endif
+#if EMBED_APPLET_HAS_WASM
+    cJSON_AddItemToArray(arr, cJSON_CreateString("lang:wasm"));
+#endif
     char* printed = cJSON_PrintUnformatted(arr);
     cJSON_Delete(arr);
     std::string out = printed ? printed : "[]";
     free(printed);
     return out;
+}
+
+std::string Runtime::scriptReportedJson() const
+{
+#if !EMBED_APPLET_HAS_LUA && !EMBED_APPLET_HAS_WASM
+    return "{}";
+#else
+    cJSON* o = cJSON_CreateObject();
+    cJSON* langs = cJSON_AddArrayToObject(o, "langs");
+#if EMBED_APPLET_HAS_LUA
+    cJSON_AddItemToArray(langs, cJSON_CreateString("lua"));
+#endif
+#if EMBED_APPLET_HAS_WASM
+    cJSON_AddItemToArray(langs, cJSON_CreateString("wasm"));
+#endif
+    cJSON_AddBoolToObject(o, "editable", true);
+    char* printed = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    std::string out = printed ? printed : "{}";
+    free(printed);
+    return out;
+#endif
 }
 
 } // namespace embed::applet

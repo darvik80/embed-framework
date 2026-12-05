@@ -1,5 +1,8 @@
 # ТЗ для Cogitor IoT Platform: Applets и CoAP-транспорт
 
+> Редактор скриптов (features `script` / `lang:*`, RPC `source-*`):  
+> **[iot-platform-script-editor-spec.md](./iot-platform-script-editor-spec.md)**.
+
 Версия: черновик v1 · Прошивка: `embed-framework` (ESP32-S3, ESP-IDF 5.5) · Аналог на STM32 (`hello-stm32f4`) используется только как источник идей. Протокол здесь **новый**, его не нужно переносить 1:1.
 
 Документ описывает контракт между прошивкой и платформой. Внутреннее устройство прошивки в ТЗ не нужно.
@@ -43,7 +46,15 @@
 
 ```json
 {
-  "features": ["applets", "transport-coap", "transport-mqtt"],
+  "features": [
+    "applets",
+    "transport-coap",
+    "transport-mqtt",
+    "script",
+    "lang:lua",
+    "lang:wasm"
+  ],
+  "script": { "langs": ["lua", "wasm"], "editable": true },
   "transport": { "active": "coap", "available": ["coap", "mqtt"] },
   "apps": {
     "coap":    { "kind": "builtin", "state": "running", "ram": 10468, "version": "1.0.0" },
@@ -54,7 +65,10 @@
 ```
 
 **Правила:**
-* Вкладка **Applets** видна, если `reported.features` — массив строк, содержащий `"applets"`.
+* Вкладка **Applets** видна, если `reported.features` содержит `"applets"`.
+* Редактор скриптов в вебморде (открыть / править / сохранить→install) — если `"script"` в `features`.
+  Языки редактора: наличие `"lang:lua"` / `"lang:wasm"` (дублируется в `reported.script.langs`).
+  `reported.script.editable: true` — устройство принимает `install` с исходником/артефактом.
 * `reported.apps` — отчёт о состоянии, **не** источник правды. Устройство **не** применяет `desired.apps`. Старое значение на платформе не запускает апплет после перезагрузки. Запуск и остановка только через RPC `applet`.
 * Автозапуск хранится на устройстве (NVS, namespace `applets`). Платформа его не задаёт.
 * `reported.apps` обновляется при изменении состояния и не реже раза в 5 минут.
@@ -170,7 +184,7 @@ Downlink через **Observe** (RFC 7641). Устройство подписы�
 | `state` | enum | `running` \| `stopped` \| `failed` \| `missing` |
 | `ram` | number | байт, `0` если остановлен |
 | `refs` | number | сколько запущенных апплетов зависят от этого |
-| `version` | string | из манифеста или `"builtin"` |
+| `version` | string | semver из манифеста; для builtin без манифеста — `"1.0.0"` |
 
 ### 5.2. `info`
 
@@ -296,6 +310,34 @@ Downlink через **Observe** (RFC 7641). Устройство подписы�
 * Конфиг сохраняется атомарно. Применяется при следующем `start`/`restart`.
 * Размер конфига ограничен **2 КБ**.
 
+### 5.10. `source-get` / `source-begin` / `source-chunk` / `source-commit` (редактор)
+
+RPC params ≤ ~1.2 КБ → контент **чанками** (≤ **384** байт decoded / чанк, `encoding: base64`).
+
+**Выгрузка** (открыть в редакторе):
+```json
+{ "action": "source-get", "name": "thermo", "offset": 0, "max": 384 }
+```
+`data`:
+```json
+{
+  "name": "thermo", "lang": "lua", "encoding": "base64",
+  "size": 1200, "sha256": "…", "offset": 0, "length": 384, "eof": false,
+  "content": "…", "manifest": { … }
+}
+```
+Повторять с `offset += length`, пока `eof: true`. `manifest` только при `offset: 0`.
+
+**Загрузка** (сохранить из редактора; апплет должен быть `stopped`):
+```json
+{ "action": "source-begin", "name": "thermo", "lang": "lua", "size": 1200, "sha256": "…64 hex" }
+{ "action": "source-chunk", "name": "thermo", "offset": 0, "data": "<base64>" }
+{ "action": "source-commit", "name": "thermo", "manifest": { "name":"thermo", "lang":"lua", … } }
+```
+`source-abort` сбрасывает незавершённую загрузку. После `commit` устройство пишет `main.lua`/`main.wasm`, проверяет sha256, делает `adopt`.
+
+Альтернатива без чанков: `install` по HTTPS URL (CDN/каталог платформы).
+
 ---
 
 ## 6. Ошибки
@@ -332,7 +374,7 @@ Downlink через **Observe** (RFC 7641). Устройство подписы�
 | `title` | string | да | Название в UI |
 | `version` | string | да | semver |
 | `kind` | `"script"` | да | |
-| `lang` | `"lua"` | да | v1 только `lua` |
+| `lang` | `"lua"` \| `"wasm"` | да | только языки из `features` (`lang:lua` / `lang:wasm`) или `reported.script.langs` |
 | `abi` | number | да | Версия ABI API для скриптов. Прошивка отклонит, если не поддерживает. |
 | `minFirmware` | string | нет | Минимальная версия прошивки |
 | `description` | string | нет | |
@@ -420,6 +462,10 @@ Downlink через **Observe** (RFC 7641). Устройство подписы�
 * Поля `title`, `version`, `description`, `exports`, `deps` (кликабельные бейджи).
 * Форма по `properties`: `boolean` → Switch, `enum` → Select, `number` → NumberInput (с `min`/`max`), `string` → TextInput. Значения из `config ?? default`.
 * Кнопка **Save** → `config-set`.
+
+### 10.3a. Редактор скрипта (вебморда)
+Полный контракт: [iot-platform-script-editor-spec.md](./iot-platform-script-editor-spec.md).  
+Кратко: `"script"` + `lang:lua|wasm` → Edit; Open=`source-get`; Save=`source-begin|chunk|commit` (§5.10).
 
 ### 10.4. Offline
 * Read-only: показываются последние `reported.apps` с пометкой «last seen …».

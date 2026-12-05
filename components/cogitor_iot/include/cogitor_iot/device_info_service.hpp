@@ -6,7 +6,8 @@
 namespace cogitor::iot {
 
 /// On each MQTT connect: publish **reported** static attrs (dashboard reported
-/// form), request **desired**, and log desired pushes from `attributes/update`.
+/// form), request **desired**, and fan desired pushes from `attributes/update`
+/// into script applets (`ScriptBridge`).
 class DeviceInfo : public embed::Service {
 public:
     const char* serviceName() const override { return "DeviceInfo"; }

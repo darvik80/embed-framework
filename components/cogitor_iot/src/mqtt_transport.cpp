@@ -22,14 +22,24 @@ void MqttTransport::start()
     mqttConnectedSlot_.connect(mqtt_->onConnected);
     mqttDisconnectedSlot_.connect(mqtt_->onDisconnected);
     mqttMessageSlot_.connect(mqtt_->onMessage);
+    mqtt_->setBrokerEnabled(true);
+    if (mqtt_->isConnected()) {
+        subscribeDownstream();
+        TransportConnected out{};
+        out.endpoint = credentials_->brokerUri();
+        onConnected.emit(out);
+    }
 }
 
 void MqttTransport::stop()
 {
+    unsubscribeDownstream();
     mqttConnectedSlot_.disconnect();
     mqttDisconnectedSlot_.disconnect();
     mqttMessageSlot_.disconnect();
-    unsubscribeDownstream();
+    if (mqtt_) {
+        mqtt_->setBrokerEnabled(false);
+    }
     mqtt_ = nullptr;
 }
 
@@ -87,17 +97,58 @@ bool MqttTransport::classify(std::string_view topic, Channel& out) const
 void MqttTransport::subscribeDownstream()
 {
     if (!mqtt_) return;
-    const std::string filter = topics_.downstreamSubscribe();
-    mqtt_->subscribe(filter.c_str(), 1);
-    subscribed_ = true;
-    ESP_LOGI(TAG, "Subscribed: %s", filter.c_str());
+    // Broker ACL rejects short wildcards (`v1/me/#` → MQTT5 0x87) but allows
+    // exact `v1/me/...` leaves and full `iot/v1/{p}/{d}/down/#`.
+    const std::string fullDown = std::string("iot/v1/") +
+        std::string(credentials_->productId()) + "/" +
+        std::string(credentials_->deviceId()) + "/down/#";
+    const std::string filters[] = {
+        topics_.rpcRequestSubscribe(),
+        topics_.attributesResponseSubscribe(),
+        topics_.attributesUpdateSubscribe(),
+        topics_.ntpResponseSubscribe(),
+        topics_.otaUpdateSubscribe(),
+        topics_.otaCancelSubscribe(),
+        topics_.rpcClientResponseSubscribe(),
+        fullDown,
+    };
+    bool any = false;
+    for (const auto& filter : filters) {
+        if (filter.empty()) {
+            continue;
+        }
+        const int msgId = mqtt_->subscribe(filter.c_str(), 1);
+        if (msgId < 0) {
+            ESP_LOGW(TAG, "subscribe enqueue failed: %s", filter.c_str());
+            continue;
+        }
+        any = true;
+        ESP_LOGI(TAG, "Subscribed: %s msg_id=%d", filter.c_str(), msgId);
+    }
+    subscribed_ = any;
 }
 
 void MqttTransport::unsubscribeDownstream()
 {
     if (!mqtt_ || !subscribed_) return;
-    const std::string filter = topics_.downstreamSubscribe();
-    mqtt_->unsubscribe(filter.c_str());
+    const std::string fullDown = std::string("iot/v1/") +
+        std::string(credentials_->productId()) + "/" +
+        std::string(credentials_->deviceId()) + "/down/#";
+    const std::string filters[] = {
+        topics_.rpcRequestSubscribe(),
+        topics_.attributesResponseSubscribe(),
+        topics_.attributesUpdateSubscribe(),
+        topics_.ntpResponseSubscribe(),
+        topics_.otaUpdateSubscribe(),
+        topics_.otaCancelSubscribe(),
+        topics_.rpcClientResponseSubscribe(),
+        fullDown,
+    };
+    for (const auto& filter : filters) {
+        if (!filter.empty()) {
+            mqtt_->unsubscribe(filter.c_str());
+        }
+    }
     subscribed_ = false;
 }
 

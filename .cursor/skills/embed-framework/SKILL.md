@@ -18,9 +18,14 @@ main/                  # app wiring only (create services, credentials from Kcon
 components/embed/      # framework primitives — no product logic
 components/embed_core/ # WiFi, MQTT, Metrics
 components/embed_extra/# Camera, MJPEG, WS2812 LED strip
+components/embed_coap/ # our CoAP client (wraps third_party/libcoap); gate with CONFIG_EMBED_APPLET_COAP
+components/embed_lua/  # Lua applets (wraps third_party/lua54); gate with CONFIG_EMBED_APPLET_LUA
+components/embed_wasm/ # WASM applets (wraps third_party/wasm3); gate with CONFIG_EMBED_APPLET_WASM
+components/embed_applet/ # applet runtime + script install; menuconfig toggles mqtt/coap/metrics/ota/lua/wasm
 components/cogitor_iot/# Cogitor IoT Platform device SDK (preferred cloud path; owns MQTT NVS + config portal)
 components/alicloud_*/ # cloud providers (C + thin C++ wrappers OK; OSS + OssUploadService)
 components/<vendor>/   # other providers implementing embed::MqttCredentials etc.
+third_party/           # vendored upstream only (EXTRA_COMPONENT_DIRS); libcoap, lua54, …
 ```
 
 Do not put product/demo services in framework components. Demo services live in `main/`.

@@ -1,4 +1,5 @@
 version: "1.2.0"
-description: Vendored Lua 5.4.9 VM for embed-framework script applets
+description: Lua 5.4 script applet engine for embed-framework
 dependencies:
   idf: ">=5.5"
+  espressif/cjson: "^1.7.19"

@@ -1,0 +1,4 @@
+version: "4.3.5"
+description: Vendored libcoap 4.3.5 (third_party; used by embed_coap)
+dependencies:
+  idf: ">=5.5"

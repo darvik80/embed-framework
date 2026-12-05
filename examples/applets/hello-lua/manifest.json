@@ -1,0 +1,9 @@
+{
+  "name": "hello-lua",
+  "title": "Hello Lua",
+  "version": "0.1.0",
+  "kind": "script",
+  "lang": "lua",
+  "abi": 1,
+  "description": "Minimal Lua applet using embed.log / embed.every / embed.publish"
+}

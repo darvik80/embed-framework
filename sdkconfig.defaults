@@ -29,6 +29,14 @@ CONFIG_EMBED_THINGSBOARD_USE_TLS=n
 CONFIG_EMBED_THINGSBOARD_PORT=0
 CONFIG_EMBED_THINGSBOARD_TOPIC_SHORT=y
 
+# Applets / transports (menuconfig → Embed Applets) — disable to cut flash/RAM
+CONFIG_EMBED_APPLET_MQTT=y
+CONFIG_EMBED_APPLET_COAP=y
+CONFIG_EMBED_APPLET_METRICS=y
+CONFIG_EMBED_APPLET_OTA=y
+CONFIG_EMBED_APPLET_LUA=y
+CONFIG_EMBED_APPLET_WASM=y
+
 # Cogitor IoT — set token locally in sdkconfig / menuconfig (do not commit secrets)
 CONFIG_EMBED_COGITOR_IOT_PRODUCT_ID="home"
 CONFIG_EMBED_COGITOR_IOT_DEVICE_ID="esp32-s3"
@@ -37,6 +45,9 @@ CONFIG_EMBED_COGITOR_IOT_ACCESS_TOKEN=""
 CONFIG_EMBED_COGITOR_IOT_USE_TLS=n
 CONFIG_EMBED_COGITOR_IOT_PORT=0
 # CONFIG_EMBED_COGITOR_IOT_TOPIC_SHORT is not set
+CONFIG_EMBED_COGITOR_IOT_BOOT_MQTT=y
+# CONFIG_EMBED_COGITOR_IOT_BOOT_COAP is not set
+
 
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 
@@ -75,7 +86,7 @@ CONFIG_SPIRAM_USE_CAPS_ALLOC=y
 # Use software SHA to avoid linker ordering issue with sha_hal symbols
 CONFIG_MBEDTLS_HARDWARE_SHA=n
 
-# CoAP over DTLS-PSK (embed_libcoap needs mbedTLS DTLS + PSK client ciphersuites)
+# CoAP over DTLS-PSK (third_party/libcoap needs mbedTLS DTLS + PSK client ciphersuites)
 CONFIG_MBEDTLS_SSL_PROTO_DTLS=y
 CONFIG_MBEDTLS_PSK_MODES=y
 CONFIG_MBEDTLS_KEY_EXCHANGE_PSK=y
@@ -84,3 +95,7 @@ CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3072
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 # CoAP Observe notifications are dispatched on the default event loop (sys_evt); its 3 KB default overflowed under the Cogitor handlers.
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=8192
+
+# Script storage is FAT (encrypted). Need LFN for main.lua / manifest.json / *.wasm.
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_FATFS_MAX_LFN=255

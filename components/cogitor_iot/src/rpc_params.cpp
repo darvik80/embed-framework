@@ -126,6 +126,20 @@ bool RpcParams::getJson(const char* key, std::string& out) const
     return true;
 }
 
+std::string RpcParams::dump() const
+{
+    if (!root_) {
+        return "{}";
+    }
+    char* printed = cJSON_PrintUnformatted(root_);
+    if (!printed) {
+        return "{}";
+    }
+    std::string out = printed;
+    free(printed);
+    return out;
+}
+
 bool parseRpcRequest(std::string_view payload, RpcRequest& out)
 {
     out = RpcRequest{};

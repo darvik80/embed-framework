@@ -97,6 +97,9 @@ public:
         return add(method, nullptr, 0, handler, ctx, description);
     }
 
+    /// Remove a previously added method (no-op if missing). Does not affect `rpc-list`.
+    bool remove(const char* method);
+
     template <size_t N>
     bool add(const char* method,
              const RpcParamDef (&params)[N],

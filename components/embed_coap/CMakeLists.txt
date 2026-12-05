@@ -5,7 +5,7 @@ idf_component_register(
         "include"
     REQUIRES
         embed
-        embed_libcoap
+        libcoap
         esp_timer
         freertos
         log

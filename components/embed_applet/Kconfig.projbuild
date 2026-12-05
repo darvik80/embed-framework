@@ -1,7 +1,53 @@
 menu "Embed Applets"
 
+    config EMBED_APPLET_MQTT
+        bool "Builtin transport: MQTT"
+        default y
+        help
+            Compile MQTT transport applet and cogitor MqttTransport.
+            When disabled, MQTT does not appear in features/apps/available
+            and applet transport.set cannot select it.
+
+    config EMBED_APPLET_COAP
+        bool "Builtin transport: CoAP (DTLS-PSK)"
+        default y
+        help
+            Compile CoAP transport applet, CoapTransport, and link embed_coap /
+            libcoap. When disabled, CoAP is absent from the image and RPC.
+
+    config EMBED_APPLET_METRICS
+        bool "Builtin applet: metrics"
+        default y
+        help
+            Metrics applet + MetricsTelemetryBridge. Disable to save RAM/flash
+            when the device does not publish system metrics.
+
+    config EMBED_APPLET_OTA
+        bool "Builtin applet: OTA"
+        default y
+        help
+            OTA applet + Cogitor OtaService. Disable on devices that never
+            receive firmware updates over the cloud path.
+
+    config EMBED_APPLET_LUA
+        bool "Lua script applets (embed_lua + lua54)"
+        default y
+        help
+            Link embed_lua / third_party/lua54, register the lua engine applet,
+            report scripts-lua, and expose install/remove/config RPC. When
+            disabled, Lua is absent from features/apps/list and not linked.
+
+    config EMBED_APPLET_WASM
+        bool "WASM script applets (embed_wasm + Wasm3)"
+        default y
+        help
+            Link embed_wasm / third_party/wasm3, register the wasm engine
+            applet, report scripts-wasm, and allow install of main.wasm.
+            Disable to cut flash (~100 KB) and hide wasm from features/list.
+
     config EMBED_APPLET_REQUIRE_SIGNATURE
         bool "Require ECDSA signature on script install"
+        depends on EMBED_APPLET_LUA || EMBED_APPLET_WASM
         default n
         help
             When enabled, install verifies ECDSA P-256 signatures by kid.

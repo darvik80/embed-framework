@@ -109,7 +109,12 @@ public:
     /// Active transport (MQTT or CoAP).
     [[nodiscard]] IotTransport& transport() { return *transport_; }
     [[nodiscard]] const IotTransport& transport() const { return *transport_; }
-    [[nodiscard]] bool isConnected() const { return transport_->isConnected(); }
+    [[nodiscard]] bool isConnected() const { return transport_ && transport_->isConnected(); }
+
+    /// Stop current transport and start `mqtt` or `coap`. Emits onDisconnected,
+    /// then the new transport emits onConnected when the session is up.
+    /// CoAP requires DTLS-PSK in credentials. Returns ESP_OK / INVALID_*.
+    esp_err_t switchTransport(std::string_view name);
 
     /// Firmware RPC catalog. Register handlers here; `rpc-list` is built-in.
     [[nodiscard]] RpcRegistry& rpc() { return *rpc_; }
@@ -132,6 +137,7 @@ private:
     std::unique_ptr<IotTransport> transport_;
     std::unique_ptr<RpcRegistry> rpc_;
     uint32_t nextRequestId_ = 1;
+    bool switching_ = false;
 
     embed::Slot<TransportConnected> transportConnectedSlot_{onTransportConnected, this};
     embed::Slot<TransportDisconnected> transportDisconnectedSlot_{onTransportDisconnected, this};

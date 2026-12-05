@@ -8,7 +8,7 @@ namespace embed::applet {
 /// Lightweight builtin that tracks start/stop state (wraps always-on services).
 class SimpleBuiltin final : public Applet {
 public:
-    SimpleBuiltin(const char* name, Role role = Role::Normal, const char* version = "builtin")
+    SimpleBuiltin(const char* name, Role role = Role::Normal, const char* version = "1.0.0")
         : name_(name), role_(role), version_(version)
     {}
 
@@ -71,7 +71,7 @@ private:
     size_t ramHint_;
 };
 
-/// Register default builtins: metrics, led, ota, mqtt, coap.
-void registerDefaultBuiltins(Runtime& rt, bool ledEnabled);
+/// Register builtins enabled in menuconfig (Embed Applets + LED strip).
+void registerDefaultBuiltins(Runtime& rt);
 
 } // namespace embed::applet

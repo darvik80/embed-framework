@@ -85,15 +85,43 @@ struct CoapCallbacks {
         case COAP_EVENT_DTLS_CONNECTED:
             self->established_ = true;
             break;
+        // DTLS over UDP never emits SESSION_CLOSED/FAILED — close_notify lands here.
+        case COAP_EVENT_DTLS_CLOSED:
         case COAP_EVENT_DTLS_ERROR:
+        case COAP_EVENT_KEEPALIVE_FAILURE:
         case COAP_EVENT_SESSION_FAILED:
         case COAP_EVENT_SESSION_CLOSED:
+        case COAP_EVENT_TCP_CLOSED:
+        case COAP_EVENT_TCP_FAILED:
+            ESP_LOGW(TAG, "session event 0x%x → reconnect", static_cast<unsigned>(event));
             self->dead_ = true;
             break;
         default:
             break;
         }
         return 0;
+    }
+
+    static void onNack(coap_session_t* session, const coap_pdu_t* /*sent*/,
+                       const coap_nack_reason_t reason, const coap_mid_t /*mid*/)
+    {
+        Client* self = clientOf(session);
+        if (!self || session != self->session_) {
+            return;
+        }
+        switch (reason) {
+        case COAP_NACK_TOO_MANY_RETRIES:
+        case COAP_NACK_NOT_DELIVERABLE:
+        case COAP_NACK_TLS_FAILED:
+        case COAP_NACK_TLS_LAYER_FAILED:
+        case COAP_NACK_ICMP_ISSUE:
+            ESP_LOGW(TAG, "nack reason=%d → reconnect", static_cast<int>(reason));
+            self->dead_ = true;
+            break;
+        default:
+            ESP_LOGD(TAG, "nack reason=%d ignored", static_cast<int>(reason));
+            break;
+        }
     }
 
     static coap_response_t onResponse(coap_session_t* session,
@@ -112,17 +140,22 @@ struct CoapCallbacks {
             return COAP_RESPONSE_OK;
         }
 
+        const size_t obsIdx = token.s[0];
         const unsigned code = static_cast<unsigned>(coap_pdu_get_code(received));
         // Drop 4.xx/5.xx (e.g. 4.04 Not Found on unknown Observe paths) — those are
         // not downlink payloads. Only success class 2.xx continues.
         if (code < 64 || code >= 96) { // 2.00=64 .. 2.31=95
-            ESP_LOGD(TAG, "observe %s ignored code=%u.%02u",
-                     self->observe_[token.s[0]].c_str(), code >> 5, code & 0x1f);
+            ESP_LOGW(TAG, "observe %s failed code=%u.%02u — will retry",
+                     self->observe_[obsIdx].c_str(), code >> 5, code & 0x1f);
+            self->observeOk_[obsIdx] = false;
+            self->observeRetryMs_ = nowMs() + 5000;
             return COAP_RESPONSE_OK;
         }
 
+        self->observeOk_[obsIdx] = true;
+
         Notification note{};
-        note.path = self->observe_[token.s[0]].c_str();
+        note.path = self->observe_[obsIdx].c_str();
         note.code = static_cast<uint8_t>(code);
 
         size_t len = 0;
@@ -258,16 +291,28 @@ void Client::run()
     }
     coap_context_set_app_data(ctx_, this);
     coap_context_set_block_mode(ctx_, COAP_BLOCK_USE_LIBCOAP | COAP_BLOCK_SINGLE_BODY);
+    // Empty CON keepalive; COAP_EVENT_KEEPALIVE_FAILURE when peer goes silent.
+    const unsigned keepAliveSec =
+        std::max(1u, static_cast<unsigned>((pingIntervalMs_ + 999) / 1000));
+    coap_context_set_keepalive(ctx_, keepAliveSec);
     coap_register_event_handler(ctx_, &CoapCallbacks::onEvent);
+    coap_register_nack_handler(ctx_, &CoapCallbacks::onNack);
     coap_register_response_handler(ctx_, &CoapCallbacks::onResponse);
 
     nextConnectMs_ = nowMs();
-    ESP_LOGI(TAG, "client task up, observe=%u", static_cast<unsigned>(observeCount_));
+    ESP_LOGI(TAG, "client task up, observe=%u keepalive=%us",
+             static_cast<unsigned>(observeCount_), keepAliveSec);
 
     while (!stop_) {
         const uint64_t now = nowMs();
 
         if (session_ && dead_) {
+            teardownSession(now, 2);
+        }
+        if (session_ && connected_ &&
+            coap_session_get_state(session_) != COAP_SESSION_STATE_ESTABLISHED) {
+            ESP_LOGW(TAG, "session state not ESTABLISHED → reconnect");
+            dead_ = true;
             teardownSession(now, 2);
         }
         if (!session_ && now >= nextConnectMs_) {
@@ -281,12 +326,16 @@ void Client::run()
             teardownSession(now, 1);
         }
         if (session_ && connected_ && now - lastPingMs_ >= pingIntervalMs_) {
-            coap_session_send_ping(session_);
+            if (coap_session_send_ping(session_) == COAP_INVALID_MID) {
+                ESP_LOGW(TAG, "ping failed → reconnect");
+                dead_ = true;
+            }
             lastPingMs_ = now;
         }
 
         if (connected_) {
             progressObservations(now);
+            retryFailedObservations(now);
         }
         drainQueue();
         coap_io_process(ctx_, kTickMs);
@@ -351,6 +400,8 @@ void Client::onEstablished(uint64_t now)
     connected_ = true;
     backoffMs_ = reconnectMinMs_;
     lastPingMs_ = now;
+    observeOk_.fill(false);
+    observeRetryMs_ = 0;
     ESP_LOGI(TAG, "CoAP session up (%s:%u)", host_.c_str(), static_cast<unsigned>(port_));
 
     observeNext_ = 0;
@@ -368,6 +419,25 @@ void Client::teardownSession(uint64_t now, uint8_t reason)
     connected_ = false;
     established_ = false;
     dead_ = false;
+
+    // Best-effort Observe deregister (Observe=1) before release so the platform
+    // drops observers immediately. Session object may still linger until idle
+    // timeout — platform prefers CoAP for RPC while the ghost exists.
+    if (session_ && wasConnected && observeCount_ > 0) {
+        static const uint8_t kDereg[1] = {1};
+        for (size_t i = 0; i < observeCount_; ++i) {
+            coap_pdu_t* pdu = coap_new_pdu(COAP_MESSAGE_NON, COAP_REQUEST_CODE_GET, session_);
+            if (!pdu) {
+                break;
+            }
+            const uint8_t token = static_cast<uint8_t>(i);
+            coap_add_token(pdu, 1, &token);
+            addPath(pdu, observe_[i]);
+            coap_add_option(pdu, COAP_OPTION_OBSERVE, 1, kDereg);
+            (void)coap_send(session_, pdu);
+        }
+        coap_io_process(ctx_, 50);
+    }
 
     coap_session_t* session = session_;
     session_ = nullptr;   // clear first: libcoap may fire events during release
@@ -427,6 +497,41 @@ void Client::progressObservations(uint64_t now)
              static_cast<unsigned>(observeCount_), observe_[i].c_str());
     ++observeNext_;
     nextObserveMs_ = now + 500; // space CON observes for DTLS NSTART
+}
+
+void Client::retryFailedObservations(uint64_t now)
+{
+    if (!session_ || observeNext_ < observeCount_) {
+        return; // initial wave still in progress
+    }
+    if (observeRetryMs_ != 0 && now < observeRetryMs_) {
+        return;
+    }
+    static const uint8_t kEmpty[1] = {0};
+    bool anyPending = false;
+    for (size_t i = 0; i < observeCount_; ++i) {
+        if (observeOk_[i]) {
+            continue;
+        }
+        anyPending = true;
+        coap_pdu_t* pdu = coap_new_pdu(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, session_);
+        if (!pdu) {
+            break;
+        }
+        const uint8_t token = static_cast<uint8_t>(i);
+        coap_add_token(pdu, 1, &token);
+        addPath(pdu, observe_[i]);
+        coap_add_option(pdu, COAP_OPTION_OBSERVE, 0, kEmpty);
+        if (coap_send(session_, pdu) == COAP_INVALID_MID) {
+            ESP_LOGW(TAG, "observe retry send failed (%s)", observe_[i].c_str());
+            break;
+        }
+        ESP_LOGI(TAG, "observe retry %s", observe_[i].c_str());
+        // One CON per pass — NSTART=1 on DTLS.
+        observeRetryMs_ = now + 5000;
+        return;
+    }
+    observeRetryMs_ = anyPending ? now + 5000 : 0;
 }
 
 void Client::drainQueue()

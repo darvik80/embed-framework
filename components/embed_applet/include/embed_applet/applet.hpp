@@ -68,7 +68,7 @@ public:
     virtual ~Factory() = default;
     [[nodiscard]] virtual const char* name() const = 0;
     [[nodiscard]] virtual Role role() const { return Role::Normal; }
-    [[nodiscard]] virtual const char* version() const { return "builtin"; }
+    [[nodiscard]] virtual const char* version() const { return "1.0.0"; }
     [[nodiscard]] virtual std::unique_ptr<Applet> create() = 0;
 };
 
