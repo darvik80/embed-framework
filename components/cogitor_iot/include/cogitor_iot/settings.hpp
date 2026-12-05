@@ -14,6 +14,7 @@ struct CogitorSettings {
     char device[64]{};
     char host[128]{};
     char token[256]{};
+    char dtlsPsk[65]{};   ///< 64 hex chars, CoAP transport only (optional)
     uint16_t port = 0;
     bool useTls = false;
     bool topicShort = false;

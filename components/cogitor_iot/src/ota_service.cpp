@@ -58,10 +58,7 @@ void OtaService::start()
     updateSlot_.connect(iot_->onOtaUpdate);
     cancelSlot_.connect(iot_->onOtaCancel);
 
-    auto* mqtt = embed::ServiceRegistry::instance().getService<embed::MqttService>();
-    if (mqtt) {
-        mqttConnectedSlot_.connect(mqtt->onConnected);
-    }
+    transportConnectedSlot_.connect(iot_->onConnected);
 
     const esp_partition_t* running = esp_ota_get_running_partition();
     esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
@@ -93,7 +90,7 @@ void OtaService::stop()
     }
     updateSlot_.disconnect();
     cancelSlot_.disconnect();
-    mqttConnectedSlot_.disconnect();
+    transportConnectedSlot_.disconnect();
     iot_ = nullptr;
 }
 
@@ -115,7 +112,7 @@ void OtaService::confirmPendingImage()
     }
 }
 
-void OtaService::onMqttConnected(const embed::MqttConnected&, void* ctx)
+void OtaService::onTransportConnected(const IotConnected&, void* ctx)
 {
     static_cast<OtaService*>(ctx)->confirmPendingImage();
 }

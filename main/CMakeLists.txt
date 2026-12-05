@@ -1,7 +1,7 @@
 idf_component_register(
     SRCS "main.cpp"
     INCLUDE_DIRS "."
-    REQUIRES embed embed_core embed_extra cogitor_iot
+    REQUIRES embed embed_core embed_extra cogitor_iot embed_applet embed_script_lua
              esp_driver_gpio esp_timer log freertos esp_app_format esp_system
 )
 

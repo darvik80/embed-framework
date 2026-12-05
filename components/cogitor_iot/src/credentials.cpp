@@ -4,7 +4,61 @@
 
 #include <format>
 
+extern "C" {
+// EMBED_TXTFILES "certs/cogitor_ca.pem" -> NUL-terminated PEM in flash.
+extern const uint8_t cogitor_ca_pem_start[] asm("_binary_cogitor_ca_pem_start");
+extern const uint8_t cogitor_ca_pem_end[] asm("_binary_cogitor_ca_pem_end");
+}
+
 namespace cogitor::iot {
+
+const char* CogitorCredentials::cert() const
+{
+    return reinterpret_cast<const char*>(cogitor_ca_pem_start);
+}
+
+size_t CogitorCredentials::certLen() const
+{
+    // Includes the NUL terminator: esp-mqtt expects length incl. '\0' for PEM.
+    return static_cast<size_t>(cogitor_ca_pem_end - cogitor_ca_pem_start);
+}
+
+namespace {
+
+int hexNibble(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+} // namespace
+
+bool CogitorCredentials::setDtlsPsk(std::string_view hex)
+{
+    if (hex.empty()) {
+        hasPsk_ = false;
+        return true;
+    }
+    if (hex.size() != psk_.size() * 2) return false;
+    std::array<uint8_t, 32> out{};
+    for (size_t i = 0; i < out.size(); ++i) {
+        const int hi = hexNibble(hex[2 * i]);
+        const int lo = hexNibble(hex[2 * i + 1]);
+        if (hi < 0 || lo < 0) return false;
+        out[i] = static_cast<uint8_t>((hi << 4) | lo);
+    }
+    psk_ = out;
+    hasPsk_ = true;
+    return true;
+}
+
+void CogitorCredentials::setCoapEndpoint(std::string_view host, uint16_t port)
+{
+    coapHost_.assign(host.data(), host.size());
+    coapPort_ = port ? port : 5684;
+}
 
 namespace {
 

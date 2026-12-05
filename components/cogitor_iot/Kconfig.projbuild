@@ -45,4 +45,27 @@ menu "Embed Framework — Cogitor IoT"
             Prefer short topics for constrained devices. Disable for full
             iot/v1/{product}/{device}/... topics.
 
+    config EMBED_COGITOR_IOT_TRANSPORT_COAP
+        bool "Use CoAP over DTLS-PSK instead of MQTT"
+        default n
+        help
+            Exactly one transport is active. When y, MqttService is not created
+            and the device talks CoAP (coaps, UDP) to the platform.
+
+    config EMBED_COGITOR_IOT_DTLS_PSK
+        string "DTLS-PSK key (64 hex chars, CoAP transport)"
+        default ""
+        help
+            32-byte PSK from the platform (dtls.psk). Identity is product.device.
+            Seeds NVS only when the NVS identity has no PSK yet.
+
+    config EMBED_COGITOR_IOT_COAP_HOST
+        string "CoAP host override (empty = broker host)"
+        default ""
+
+    config EMBED_COGITOR_IOT_COAP_PORT
+        int "CoAP DTLS port"
+        default 5684
+        range 1 65535
+
 endmenu

@@ -1,0 +1,11 @@
+menu "Embed Applets"
+
+    config EMBED_APPLET_REQUIRE_SIGNATURE
+        bool "Require ECDSA signature on script install"
+        default n
+        help
+            When enabled, install verifies ECDSA P-256 signatures by kid.
+            Keep disabled on early 1.2.0 builds until platform keys are provisioned.
+            SHA-256 of the artifact is always verified.
+
+endmenu

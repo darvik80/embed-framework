@@ -92,10 +92,15 @@ void MetricsService::timerCallback(void* arg) {
 void MetricsService::collectAndEmit() {
     MetricsCollected msg{};
 
-    // Timestamp
+    // Timestamp: wall clock in ms, or 0 (unknown) while the clock is not
+    // synchronized. Before NTP, gettimeofday() counts from 1970, so a raw value
+    // would be a bogus epoch (e.g. ts=40503 after 40 s uptime).
     struct timeval tv;
     gettimeofday(&tv, nullptr);
-    msg.timestamp = static_cast<int64_t>(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
+    constexpr int64_t kMinValidEpochSec = 1704067200; // 2024-01-01T00:00:00Z
+    msg.timestamp = (tv.tv_sec >= kMinValidEpochSec)
+        ? static_cast<int64_t>(tv.tv_sec) * 1000 + tv.tv_usec / 1000
+        : 0;
 
     // CPU load
 #if CONFIG_EMBED_METRICS_ENABLE_CPU

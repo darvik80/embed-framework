@@ -43,6 +43,7 @@ bool loadFrom(const char* ns, CogitorSettings& out)
     store.getString("device", out.device, sizeof(out.device));
     store.getString("host", out.host, sizeof(out.host));
     store.getString("token", out.token, sizeof(out.token));
+    store.getString("dtls_psk", out.dtlsPsk, sizeof(out.dtlsPsk));
     store.getU16("port", out.port);
     uint8_t tls = 0;
     uint8_t topicShort = 0;
@@ -64,6 +65,7 @@ esp_err_t saveTo(const char* ns, const CogitorSettings& in)
     if (err == ESP_OK) err = store.setString("device", in.device);
     if (err == ESP_OK) err = store.setString("host", in.host);
     if (err == ESP_OK) err = store.setString("token", in.token);
+    if (err == ESP_OK) err = store.setString("dtls_psk", in.dtlsPsk);
     if (err == ESP_OK) err = store.setU16("port", in.port);
     if (err == ESP_OK) err = store.setU8("tls", in.useTls ? 1 : 0);
     if (err == ESP_OK) err = store.setU8("short", in.topicShort ? 1 : 0);
@@ -155,6 +157,7 @@ void overlayCogitorJson(cJSON* obj, CogitorSettings& s)
     copyJsonString(obj, {"device", "device_id", "deviceId"}, s.device, sizeof(s.device));
     copyJsonString(obj, {"host", "broker", "broker_host"}, s.host, sizeof(s.host));
     copyJsonString(obj, {"token", "access_token", "accessToken"}, s.token, sizeof(s.token));
+    copyJsonString(obj, {"dtls_psk", "dtlsPsk", "psk"}, s.dtlsPsk, sizeof(s.dtlsPsk));
     copyJsonPort(obj, s);
     copyJsonBool(obj, {"tls", "use_tls", "useTls"}, s.useTls);
     copyJsonBool(obj, {"topic_short", "topicShort", "short"}, s.topicShort);
@@ -359,6 +362,7 @@ esp_err_t exportCredentialsJson(char* out, size_t outLen, bool includeSecrets)
     cJSON_AddStringToObject(c, "host", cogitor.host);
     cJSON_AddNumberToObject(c, "port", cogitor.port);
     cJSON_AddStringToObject(c, "token", includeSecrets ? cogitor.token : "");
+    cJSON_AddStringToObject(c, "dtls_psk", includeSecrets ? cogitor.dtlsPsk : "");
     cJSON_AddBoolToObject(c, "tls", cogitor.useTls);
     cJSON_AddBoolToObject(c, "topic_short", cogitor.topicShort);
 

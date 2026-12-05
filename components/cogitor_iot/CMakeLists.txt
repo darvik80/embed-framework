@@ -10,16 +10,24 @@ idf_component_register(
         "src/rpc_params.cpp"
         "src/rpc_registry.cpp"
         "src/cogitor_iot_service.cpp"
+        "src/mqtt_transport.cpp"
+        "src/coap_transport.cpp"
         "src/metrics_telemetry_bridge.cpp"
         "src/device_info_service.cpp"
         "src/ota_service.cpp"
         "src/ntp_service.cpp"
         "src/log_service.cpp"
+        "src/applet_rpc.cpp"
     INCLUDE_DIRS
         "include"
+    EMBED_TXTFILES
+        "certs/cogitor_ca.pem"
     REQUIRES
         embed
         embed_core
+        embed_coap
+        embed_applet
+        embed_script_lua
         log
         app_update
         esp_http_client

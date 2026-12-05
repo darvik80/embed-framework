@@ -41,11 +41,11 @@ private:
 
     embed::Slot<OtaUpdate> updateSlot_{onUpdate, this};
     embed::Slot<OtaCancel> cancelSlot_{onCancel, this};
-    embed::Slot<embed::MqttConnected> mqttConnectedSlot_{onMqttConnected, this};
+    embed::Slot<IotConnected> transportConnectedSlot_{onTransportConnected, this};
 
     static void onUpdate(const OtaUpdate& msg, void* ctx);
     static void onCancel(const OtaCancel& msg, void* ctx);
-    static void onMqttConnected(const embed::MqttConnected& msg, void* ctx);
+    static void onTransportConnected(const IotConnected& msg, void* ctx);
     static void verifyTimeout(void* arg);
     static void otaTask(void* arg);
 

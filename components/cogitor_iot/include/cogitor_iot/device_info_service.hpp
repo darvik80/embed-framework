@@ -1,7 +1,6 @@
 #pragma once
 
 #include "embed/embed.hpp"
-#include "embed_core/mqtt_service.hpp"
 #include "cogitor_iot/cogitor_iot_service.hpp"
 
 namespace cogitor::iot {
@@ -17,13 +16,12 @@ public:
 
 private:
     IotService* iot_ = nullptr;
-    embed::MqttService* mqtt_ = nullptr;
 
-    embed::Slot<embed::MqttConnected> connectedSlot_{onConnected, this};
+    embed::Slot<IotConnected> connectedSlot_{onConnected, this};
     embed::Slot<AttributeUpdate> attrUpdateSlot_{onAttrUpdate, this};
     embed::Slot<AttributeResponse> attrResponseSlot_{onAttrResponse, this};
 
-    static void onConnected(const embed::MqttConnected& msg, void* ctx);
+    static void onConnected(const IotConnected& msg, void* ctx);
     static void onAttrUpdate(const AttributeUpdate& upd, void* ctx);
     static void onAttrResponse(const AttributeResponse& res, void* ctx);
 

@@ -111,6 +111,21 @@ std::string RpcParams::getString(const char* key, const char* fallback) const
     return fallback ? std::string(fallback) : std::string{};
 }
 
+bool RpcParams::getJson(const char* key, std::string& out) const
+{
+    cJSON* it = item(key);
+    if (!it) return false;
+    if (cJSON_IsString(it) && it->valuestring) {
+        out = it->valuestring;
+        return true;
+    }
+    char* printed = cJSON_PrintUnformatted(it);
+    if (!printed) return false;
+    out = printed;
+    free(printed);
+    return true;
+}
+
 bool parseRpcRequest(std::string_view payload, RpcRequest& out)
 {
     out = RpcRequest{};

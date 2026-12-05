@@ -42,9 +42,10 @@ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_ota.csv"
+CONFIG_PARTITION_TABLE_OFFSET=0x10000
 
-CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
-CONFIG_ESPTOOLPY_FLASHSIZE="8MB"
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
 
 # Config portal — BOOT (GPIO 0) hold while running, not at chip reset
 CONFIG_EMBED_CONFIG_RESET_GPIO=0
@@ -61,11 +62,11 @@ CONFIG_EMBED_LED_STRIP_DEFAULT_BRIGHTNESS=32
 
 # PSRAM — match the module marking (not menuconfig guess):
 #   WROOM-1-N8R8 / N16R8 / Freenove CAM → Octal (OPI)  ← default below
-#   …-N8R2 → Quad (QSPI); set CONFIG_SPIRAM_MODE_QUAD=y and unset OCTAL
+#   …-N8R2 → Quad (QSPI); set CONFIG_SPIRAM_MODE_QUAD=y and unset OCT
 #   …-N8 / no "R" → no PSRAM; comment out this block
 # IGNORE_NOTFOUND: wrong mode must not abort in cpu_start (before app_main / OTA rollback).
 CONFIG_SPIRAM=y
-CONFIG_SPIRAM_MODE_OCTAL=y
+CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_BOOT_INIT=y
 CONFIG_SPIRAM_IGNORE_NOTFOUND=y
@@ -74,5 +75,12 @@ CONFIG_SPIRAM_USE_CAPS_ALLOC=y
 # Use software SHA to avoid linker ordering issue with sha_hal symbols
 CONFIG_MBEDTLS_HARDWARE_SHA=n
 
+# CoAP over DTLS-PSK (embed_libcoap needs mbedTLS DTLS + PSK client ciphersuites)
+CONFIG_MBEDTLS_SSL_PROTO_DTLS=y
+CONFIG_MBEDTLS_PSK_MODES=y
+CONFIG_MBEDTLS_KEY_EXCHANGE_PSK=y
+
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3072
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+# CoAP Observe notifications are dispatched on the default event loop (sys_evt); its 3 KB default overflowed under the Cogitor handlers.
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=8192

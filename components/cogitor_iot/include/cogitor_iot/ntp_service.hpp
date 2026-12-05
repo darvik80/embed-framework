@@ -41,10 +41,10 @@ private:
     int64_t offsetMs_ = 0;
     bool synced_ = false;
 
-    embed::Slot<embed::MqttConnected> connectedSlot_{onConnected, this};
+    embed::Slot<IotConnected> connectedSlot_{onConnected, this};
     embed::Slot<NtpResponse> ntpResponseSlot_{onNtpResponse, this};
 
-    static void onConnected(const embed::MqttConnected& msg, void* ctx);
+    static void onConnected(const IotConnected& msg, void* ctx);
     static void onNtpResponse(const NtpResponse& msg, void* ctx);
     static void resyncCallback(void* arg);
 

@@ -1,0 +1,4 @@
+version: "1.2.0"
+description: Vendored Lua 5.4.9 VM for embed-framework script applets
+dependencies:
+  idf: ">=5.5"

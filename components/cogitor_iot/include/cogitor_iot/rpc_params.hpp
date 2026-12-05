@@ -40,6 +40,9 @@ public:
     [[nodiscard]] bool getBool(const char* key, bool fallback = false) const;
     [[nodiscard]] std::string getString(const char* key, const char* fallback = "") const;
 
+    /// Print nested value (object/array/string/number) as JSON text.
+    bool getJson(const char* key, std::string& out) const;
+
 private:
     cJSON* root_ = nullptr;
 

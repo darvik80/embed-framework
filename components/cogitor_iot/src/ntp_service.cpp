@@ -23,13 +23,12 @@ void NtpService::start()
 {
     auto& reg = embed::ServiceRegistry::instance();
     iot_ = reg.getService<IotService>();
-    auto* mqtt = reg.getService<embed::MqttService>();
-    if (!iot_ || !mqtt) {
-        ESP_LOGE(TAG, "IotService/MqttService missing");
+    if (!iot_) {
+        ESP_LOGE(TAG, "IotService missing");
         return;
     }
 
-    connectedSlot_.connect(mqtt->onConnected);
+    connectedSlot_.connect(iot_->onConnected);
     ntpResponseSlot_.connect(iot_->onNtpResponse);
 
     const esp_timer_create_args_t args = {
@@ -62,7 +61,7 @@ int64_t NtpService::nowMs() const
     return epochMs() + offsetMs_;
 }
 
-void NtpService::onConnected(const embed::MqttConnected&, void* ctx)
+void NtpService::onConnected(const IotConnected&, void* ctx)
 {
     auto* self = static_cast<NtpService*>(ctx);
     if (!self->iot_) return;

@@ -8,6 +8,10 @@
 #include "embed_core/device_settings.hpp"
 #include "embed_core/firmware_slot.hpp"
 #include "cogitor_iot/cogitor_iot.hpp"
+#include "cogitor_iot/mqtt_transport.hpp"
+#include "cogitor_iot/coap_transport.hpp"
+#include "embed_applet/embed_applet.hpp"
+#include "embed_script_lua/embed_script_lua.hpp"
 #include "embed_extra/led_strip_service.hpp"
 
 #include "esp_tls.h"
@@ -631,7 +635,10 @@ extern "C" void app_main() {
 #else
             false,
 #endif
-            static_cast<uint16_t>(CONFIG_EMBED_COGITOR_IOT_PORT));
+            static_cast<uint16_t>(CONFIG_EMBED_COGITOR_IOT_PORT),
+            CONFIG_EMBED_COGITOR_IOT_DTLS_PSK,
+            CONFIG_EMBED_COGITOR_IOT_COAP_HOST,
+            static_cast<uint16_t>(CONFIG_EMBED_COGITOR_IOT_COAP_PORT));
     }
 
     auto& registry = embed::ServiceRegistry::instance();
@@ -649,14 +656,41 @@ extern "C" void app_main() {
                  cogitorCreds->topicStyle() == cogitor::iot::TopicStyle::Short
                      ? "short"
                      : "full");
+#ifdef CONFIG_EMBED_COGITOR_IOT_TRANSPORT_COAP
+        // CoAP: no MqttService. Exactly one transport is active per device.
+        registry.createService<cogitor::iot::IotService>(
+            *cogitorCreds, std::make_unique<cogitor::iot::CoapTransport>(*cogitorCreds));
+#else
         registry.createService<embed::MqttService>(*cogitorCreds);
-        registry.createService<cogitor::iot::IotService>(*cogitorCreds);
+        registry.createService<cogitor::iot::IotService>(
+            *cogitorCreds, std::make_unique<cogitor::iot::MqttTransport>(*cogitorCreds));
+#endif
         registry.createService<cogitor::iot::MetricsTelemetryBridge>();
         registry.createService<cogitor::iot::OtaService>();
         registry.createService<cogitor::iot::NtpService>();
         registry.createService<cogitor::iot::LogService>();
         registry.createService<cogitor::iot::DeviceInfo>();
         registry.createService<CogitorRpcDemo>();
+
+        // P4/P5: applet runtime (SPIFFS + builtins + Lua scripts + RPC).
+        auto& applets = embed::applet::Runtime::instance();
+        if (applets.mountStorage() != ESP_OK) {
+            ESP_LOGW(TAG, "SPIFFS /storage mount failed — script install unavailable");
+        }
+#ifdef CONFIG_EMBED_LED_STRIP
+        embed::applet::registerDefaultBuiltins(applets, true);
+#else
+        embed::applet::registerDefaultBuiltins(applets, false);
+#endif
+        embed::script::discoverAndAdoptScripts(applets);
+#ifdef CONFIG_EMBED_COGITOR_IOT_TRANSPORT_COAP
+        applets.bootstrap("coap");
+#else
+        applets.bootstrap("mqtt");
+#endif
+        if (auto* iot = registry.getService<cogitor::iot::IotService>()) {
+            cogitor::iot::registerAppletRpc(*iot);
+        }
     } else if (!portal) {
         ESP_LOGW(TAG,
                  "Cogitor creds missing — config HTTP on STA; "

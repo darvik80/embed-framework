@@ -1,9 +1,13 @@
 # 8 MB flash with OTA (ota_0 / ota_1) + SPIFFS storage + factory NVS
+# Partition table at 0x10000 (Secure Boot v2 bootloader is ~0x9000 bytes).
 # Name,   Type, SubType, Offset,   Size,     Flags
-nvs,      data, nvs,     0x9000,   0x6000,
-phy_init, data, phy,     0xf000,   0x1000,
-otadata,  data, ota,     0x10000,  0x2000,
+nvs,      data, nvs,     0x11000,  0x6000,
+phy_init, data, phy,     0x17000,  0x1000,
+otadata,  data, ota,     0x18000,  0x2000,  encrypted
 ota_0,    app,  ota_0,   0x20000,  0x280000,
 ota_1,    app,  ota_1,   0x2A0000, 0x280000,
-storage,  data, spiffs,  0x520000, 0x2DC000,
+storage,  data, spiffs,  0x520000, 0x2DC000,  encrypted
 fctry,    data, nvs,     0x7FC000, 0x4000,
+nvs_key,  data, nvs_keys,0x800000, 0x1000,
+# NOTE: nvs/fctry must NOT be flagged 'encrypted' (IDF: ESP_ERR_NVS_WRONG_ENCRYPTION).
+# Their secrets are protected by NVS encryption; keys are in nvs_key (16 MB flash required).

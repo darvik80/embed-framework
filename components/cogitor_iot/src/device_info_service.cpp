@@ -1,5 +1,6 @@
 #include "cogitor_iot/device_info_service.hpp"
 
+#include "embed_applet/runtime.hpp"
 #include "embed/registry.hpp"
 #include "esp_app_desc.h"
 #include "esp_chip_info.h"
@@ -47,12 +48,11 @@ void DeviceInfo::start()
 {
     auto& reg = embed::ServiceRegistry::instance();
     iot_ = reg.getService<IotService>();
-    mqtt_ = reg.getService<embed::MqttService>();
-    if (!iot_ || !mqtt_) {
-        ESP_LOGE(TAG, "CogitorIotService/MqttService missing");
+    if (!iot_) {
+        ESP_LOGE(TAG, "CogitorIotService missing");
         return;
     }
-    connectedSlot_.connect(mqtt_->onConnected);
+    connectedSlot_.connect(iot_->onConnected);
     attrUpdateSlot_.connect(iot_->onAttributeUpdate);
     attrResponseSlot_.connect(iot_->onAttributeResponse);
     ESP_LOGI(TAG, "Will report/request attributes on MQTT connect");
@@ -64,7 +64,6 @@ void DeviceInfo::stop()
     attrUpdateSlot_.disconnect();
     attrResponseSlot_.disconnect();
     iot_ = nullptr;
-    mqtt_ = nullptr;
 }
 
 void DeviceInfo::publishReported(IotService* iot)
@@ -96,13 +95,18 @@ void DeviceInfo::publishReported(IotService* iot)
         .add("idfVersion", idfVer)
         .add("mac", macStr);
 
+    auto& art = embed::applet::Runtime::instance();
+    attrs.addRawJson("features", art.featuresReportedJson())
+        .addRawJson("apps", art.appsReportedJson())
+        .addRawJson("transport", art.transportReportedJson());
+
     const int msgId = iot->publishAttributes(attrs, 1);
     ESP_LOGI(TAG, "reported attrs msg_id=%d version=%s model=%s app=%s",
              msgId, version, kAppModel, appName);
     iot->publishOtaVersion(version, "main", 1);
 }
 
-void DeviceInfo::onConnected(const embed::MqttConnected&, void* ctx)
+void DeviceInfo::onConnected(const IotConnected&, void* ctx)
 {
     auto* self = static_cast<DeviceInfo*>(ctx);
     if (!self->iot_) {

@@ -18,7 +18,7 @@ static_assert(embed::Message<CustomMetricEntry>);
 
 /// Emitted periodically by MetricsService with system metrics.
 struct MetricsCollected {
-    int64_t timestamp = 0;              // Unix timestamp in ms
+    int64_t timestamp = 0;              // Unix timestamp in ms; 0 = clock not synchronized yet
     uint8_t cpuUsagePercent = 0;        // CPU load 0-100
 
     // Memory

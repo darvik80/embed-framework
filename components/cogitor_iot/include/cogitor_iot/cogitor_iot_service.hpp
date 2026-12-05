@@ -1,8 +1,7 @@
 #pragma once
 
 #include "embed/embed.hpp"
-#include "embed_core/mqtt_service.hpp"
-#include "cogitor_iot/topics.hpp"
+#include "cogitor_iot/iot_transport.hpp"
 #include "cogitor_iot/telemetry.hpp"
 #include "cogitor_iot/attributes.hpp"
 #include "cogitor_iot/credentials.hpp"
@@ -43,15 +42,32 @@ struct OtaCancel {
 };
 static_assert(embed::Message<OtaCancel>);
 
-/// Cogitor IoT device API over embed::MqttService (protocol v1).
+/// Protocol-level session events re-emitted by IotService. Distinct types from
+/// TransportConnected/TransportDisconnected: embed::Signal<T> is keyed by type,
+/// so re-emitting the transport's own type would loop back into the transport slot.
+struct IotConnected {
+    embed::string<127> endpoint;
+};
+static_assert(embed::Message<IotConnected>);
+
+struct IotDisconnected {
+    uint8_t reason = 0;
+};
+static_assert(embed::Message<IotDisconnected>);
+
+/// Cogitor IoT device API (protocol v1) over an IotTransport.
 ///
-/// On MQTT connect: subscribe downstream only.
-/// Presence: platform detects online from the MQTT session; offline via LWT
-/// on the status topic (configured in CogitorCredentials).
+/// The transport (MQTT today, CoAP later) owns the session and downlink
+/// subscriptions. IotService only maps protocol operations to channels and
+/// routes downlink messages to the signals below.
+///
+/// Presence: MQTT — platform detects online from the session, offline via LWT
+/// (configured in CogitorCredentials). CoAP — heartbeat (not used yet).
 /// Correlation for RPC / attributes / NTP uses JSON field `"id"`.
 class IotService : public embed::Service {
 public:
-    explicit IotService(const CogitorCredentials& credentials);
+    IotService(const CogitorCredentials& credentials,
+               std::unique_ptr<IotTransport> transport);
 
     const char* serviceName() const override { return "Iot"; }
 
@@ -90,9 +106,19 @@ public:
 
     [[nodiscard]] const CogitorCredentials& credentials() const { return *credentials_; }
 
+    /// Active transport (MQTT or CoAP).
+    [[nodiscard]] IotTransport& transport() { return *transport_; }
+    [[nodiscard]] const IotTransport& transport() const { return *transport_; }
+    [[nodiscard]] bool isConnected() const { return transport_->isConnected(); }
+
     /// Firmware RPC catalog. Register handlers here; `rpc-list` is built-in.
     [[nodiscard]] RpcRegistry& rpc() { return *rpc_; }
     [[nodiscard]] const RpcRegistry& rpc() const { return *rpc_; }
+
+    /// Transport session up / down. Services that need "on connect" work
+    /// (NTP, device attributes, OTA verify) connect here, not to a transport.
+    embed::Signal<IotConnected> onConnected;
+    embed::Signal<IotDisconnected> onDisconnected;
 
     embed::Signal<AttributeUpdate> onAttributeUpdate;
     embed::Signal<AttributeResponse> onAttributeResponse;
@@ -103,26 +129,22 @@ public:
 
 private:
     const CogitorCredentials* credentials_ = nullptr;
-    embed::MqttService* mqtt_ = nullptr;
-    Topics topics_;
+    std::unique_ptr<IotTransport> transport_;
     std::unique_ptr<RpcRegistry> rpc_;
     uint32_t nextRequestId_ = 1;
-    bool subscribed_ = false;
 
-    embed::Slot<embed::MqttConnected> mqttConnectedSlot_{onMqttConnected, this};
-    embed::Slot<embed::MqttDisconnected> mqttDisconnectedSlot_{onMqttDisconnected, this};
-    embed::Slot<embed::MqttMessageReceived> mqttMessageSlot_{onMqttMessage, this};
+    embed::Slot<TransportConnected> transportConnectedSlot_{onTransportConnected, this};
+    embed::Slot<TransportDisconnected> transportDisconnectedSlot_{onTransportDisconnected, this};
+    embed::Slot<TransportMessage> transportMessageSlot_{onTransportMessage, this};
 
-    static void onMqttConnected(const embed::MqttConnected& msg, void* ctx);
-    static void onMqttDisconnected(const embed::MqttDisconnected& msg, void* ctx);
-    static void onMqttMessage(const embed::MqttMessageReceived& msg, void* ctx);
+    static void onTransportConnected(const TransportConnected& msg, void* ctx);
+    static void onTransportDisconnected(const TransportDisconnected& msg, void* ctx);
+    static void onTransportMessage(const TransportMessage& msg, void* ctx);
 
-    void subscribeAll();
-    void unsubscribeAll();
-    void handleMessage(std::string_view topic, std::string_view payload);
+    void handleMessage(Channel ch, std::string_view payload);
 
     std::string allocRequestId();
-    int publishRaw(const std::string& topic, std::string_view json, int qos, bool retain = false);
+    int publishRaw(Channel ch, std::string_view json, int qos, bool retain = false);
 };
 
 } // namespace cogitor::iot

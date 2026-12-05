@@ -199,6 +199,11 @@ void LogService::stop()
 void LogService::appendEntry(int level, const char* tag, const char* msg)
 {
     const int64_t ts = epochMs();
+    // Clock not synced yet (SNTP pending): gettimeofday() is ~1970. Don't ship bogus stamps.
+    constexpr int64_t kMinValidEpochMs = 1700000000000LL;   // 2023-11-14
+    if (ts < kMinValidEpochMs) {
+        return;
+    }
 
     // Build a single JSON object: {"ts":...,"level":"...","module":"...","message":"..."}
     char entry[512];

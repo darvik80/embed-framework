@@ -410,10 +410,12 @@ esp_err_t handleImport(httpd_req_t* req)
         return httpd_resp_sendstr(req, "bad body");
     }
 
-    char jsonBuf[4096]{};
+    // Heap buffer: the httpd task stack is small; a 4 KB stack array here overflowed it
+    // and corrupted the task (LoadProhibited inside newlib stdout lock on the next log).
+    std::string jsonField(4096, '\0');
     const char* json = body.c_str();
-    if (formGet(body.c_str(), "json", jsonBuf, sizeof(jsonBuf)) && jsonBuf[0]) {
-        json = jsonBuf;
+    if (formGet(body.c_str(), "json", jsonField.data(), jsonField.size()) && jsonField[0]) {
+        json = jsonField.c_str();
     }
 
     const esp_err_t err = importCredentialsJson(json);
@@ -431,8 +433,8 @@ esp_err_t handleImport(httpd_req_t* req)
 
 esp_err_t handleExport(httpd_req_t* req)
 {
-    char buf[2048]{};
-    const esp_err_t err = exportCredentialsJson(buf, sizeof(buf), true);
+    std::string buf(2048, '\0');
+    const esp_err_t err = exportCredentialsJson(buf.data(), buf.size(), true);
     if (err != ESP_OK) {
         httpd_resp_set_status(req, "500 Internal Server Error");
         return httpd_resp_sendstr(req, "export failed");
@@ -440,7 +442,7 @@ esp_err_t handleExport(httpd_req_t* req)
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"credentials.json\"");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_sendstr(req, buf);
+    return httpd_resp_sendstr(req, buf.c_str());
 }
 
 esp_err_t handleRestore(httpd_req_t* req)
@@ -510,7 +512,7 @@ void ConfigPortalService::start()
 #ifdef CONFIG_EMBED_CONFIG_HTTP_PORT
     cfg.server_port = CONFIG_EMBED_CONFIG_HTTP_PORT;
 #endif
-    cfg.stack_size = 8192;
+    cfg.stack_size = 12288;
     cfg.max_uri_handlers = 12;
     cfg.lru_purge_enable = true;
 
