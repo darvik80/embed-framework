@@ -258,24 +258,6 @@ OpResult Runtime::stop(std::string_view name)
     return {0, "ok", {}};
 }
 
-OpResult Runtime::restart(std::string_view name)
-{
-    Applet* a = find(name);
-    if (!a) {
-        return {404, "not installed", {}};
-    }
-    if (a->role() == Role::Transport) {
-        return {409, "use transport.set", {}};
-    }
-    if (a->state() == State::Running || a->state() == State::Failed) {
-        const auto st = stop(name);
-        if (st.code != 0) {
-            return st;
-        }
-    }
-    return start(name);
-}
-
 void Runtime::setActiveTransportName(const char* name)
 {
     if (!name || !name[0]) {

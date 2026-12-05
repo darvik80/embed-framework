@@ -51,7 +51,6 @@ public:
     OpResult destroy(std::string_view name);
     OpResult start(std::string_view name);
     OpResult stop(std::string_view name);
-    OpResult restart(std::string_view name);
 
     /// Schedule transport switch (~400 ms). Replies `scheduled`; IotService swaps
     /// MQTT ↔ CoAP in a worker task (both linked in the image).

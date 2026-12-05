@@ -148,10 +148,6 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
         respond(iot, id, rt.stop(p.getString("name", "")));
         return;
     }
-    if (action == "restart") {
-        respond(iot, id, rt.restart(p.getString("name", "")));
-        return;
-    }
     if (action == "transport.set") {
         respond(iot, id, rt.setTransport(p.getString("transport", "")));
         return;

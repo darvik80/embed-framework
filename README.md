@@ -29,7 +29,7 @@
 
 ### Two faces, one runtime
 
-Applets are **not** a second stack. Services remain the always-wired mechanics; applets are the **operator lifecycle/config façade** (platform UI, `applet` RPC, uart/rpc console).
+Applets are **not** a second stack. Services remain the always-wired mechanics; applets are the **operator lifecycle/config façade** (platform UI, `applet` RPC, uart/rpc console). Builtin lifecycle: `create`/`destroy` for the instance, `start`/`stop` to run it — no `restart` action.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
