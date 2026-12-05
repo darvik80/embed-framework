@@ -31,26 +31,7 @@
 
 Applets are **not** a second stack. Services remain the always-wired mechanics; applets are the **operator lifecycle/config façade** (platform UI, `applet` RPC, uart/rpc console). Builtin lifecycle: `create`/`destroy` for the instance, `start`/`stop` to run it — no `restart` action.
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│  Cogitor Platform  (MQTT or CoAP)                           │
-│  RPC applet / cmd / attributes features+apps+transport      │
-└────────────────────────────┬────────────────────────────────┘
-                             │
-┌────────────────────────────▼────────────────────────────────┐
-│  Applets (embed_applet + cogitor IotApplet)                 │
-│  iot │ mqtt │ coap │ ota │ led │ uart │ rpc                 │
-└────────────────────────────┬────────────────────────────────┘
-                             │ gates / wraps
-┌────────────────────────────▼────────────────────────────────┐
-│  Services (ServiceRegistry)                                 │
-│  Wifi · MqttService · IotService · Metrics · Ntp · Log · …  │
-└────────────────────────────┬────────────────────────────────┘
-                             │
-┌────────────────────────────▼────────────────────────────────┐
-│  embed · FreeRTOS · ESP-IDF · SPIFFS /storage · NVS fctry   │
-└─────────────────────────────────────────────────────────────┘
-```
+![Architecture layers: Platform, Applets, Services, ESP-IDF](docs/images/architecture-layers.png)
 
 | Layer | Lives in | Job |
 |-------|----------|-----|
@@ -78,53 +59,13 @@ third_party/              libcoap (EXTRA_COMPONENT_DIRS)
 
 ### Boot sequence
 
-```mermaid
-sequenceDiagram
-  participant Main as app_main
-  participant NVS as NVS/fctry
-  participant Reg as ServiceRegistry
-  participant RT as applet::Runtime
-  participant Wifi as WifiService
-  participant Iot as IotService
-
-  Main->>Main: EventLoop.init()
-  Main->>NVS: initFlash / factory-reset GPIO (BOOT only)
-  alt needsConfigPortal
-    Main->>Wifi: SoftAP + ConfigPortal
-    Note over Main: UART !RESTORE can recover backup
-  else credentials OK
-    Main->>Reg: create Wifi, Metrics, Mqtt?, Iot(+transport), Ntp, Log, Ota?, …
-    Main->>Reg: startAll()
-    Main->>RT: mount SPIFFS, register builtins + IotApplet
-    Main->>RT: bootstrap(transportPref)
-    RT->>RT: create+start non-transport applets (iot, ota, led, uart, rpc)
-    RT->>RT: start preferred transport applet only
-    Wifi->>Iot: STA up → connect MQTT or CoAP
-    Iot->>Iot: report features/apps/transport; DeviceInfo
-  end
-```
+![Boot: EventLoop, NVS, services, applet bootstrap, connect](docs/images/seq-boot.png)
 
 ### Transport switch
 
 Exactly one of `mqtt` / `coap` runs. RPC `applet` action `transport.set` schedules a deferred swap (~400 ms) so the reply can leave on the old session.
 
-```mermaid
-sequenceDiagram
-  participant P as Platform
-  participant Iot as IotService
-  participant RT as Runtime
-  participant Old as mqtt|coap applet
-  participant New as other transport
-
-  P->>Iot: RPC applet transport.set
-  Iot->>RT: setTransport(name)
-  RT-->>P: 0 scheduled
-  Note over RT: ~400 ms worker
-  RT->>Old: stop()
-  RT->>Iot: switchTransport(name)
-  RT->>New: start()
-  RT->>P: reported apps + transport
-```
+![Transport switch: stop old, switch IotService, start new](docs/images/seq-transport-switch.png)
 
 ### `iot` applet and cloud features
 
@@ -140,25 +81,7 @@ sequenceDiagram
 
 `applet` `stop` on `iot` pauses NTP / log upload / metrics; transport and RPC stay up. There is **no** separate `metrics` applet.
 
-```mermaid
-sequenceDiagram
-  participant P as Platform
-  participant RPC as applet RPC
-  participant IotA as IotApplet
-  participant Ntp as NtpService
-  participant Log as LogService
-  participant Met as MetricsService
-  participant Br as MetricsBridge
-
-  P->>RPC: config-set name=iot
-  RPC->>IotA: setConfig(json)
-  IotA->>IotA: save NVS iot_cfg
-  IotA->>Ntp: setEnabled
-  IotA->>Log: setUploadEnabled / setMinLevel
-  IotA->>Met: setCollectEnabled / setIntervalMs
-  IotA->>Br: setPublishEnabled
-  RPC-->>P: 0 ok
-```
+![iot config-set applies NTP, log, and metrics gates](docs/images/seq-iot-config.png)
 
 ### Console (uart ≡ rpc)
 
