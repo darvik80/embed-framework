@@ -18,7 +18,7 @@ inline constexpr char kAppsDir[] = "/storage/apps";
 
 enum class Kind : uint8_t { Builtin = 0 };
 enum class State : uint8_t { Missing = 0, Stopped = 1, Running = 2, Failed = 3 };
-enum class Role : uint8_t { Normal = 0, Transport = 1 };
+enum class Role : uint8_t { Normal = 0, Transport = 1, Core = 2 };
 
 [[nodiscard]] inline const char* kindName(Kind)
 {

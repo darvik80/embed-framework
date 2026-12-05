@@ -194,6 +194,9 @@ OpResult Runtime::destroy(std::string_view name)
     if (a->role() == Role::Transport && a->state() == State::Running) {
         return {409, "transport applet", {}};
     }
+    if (a->role() == Role::Core) {
+        return {409, "always on", {}};
+    }
     if (a->state() == State::Running) {
         return {409, "stop applet before destroy", {}};
     }
@@ -242,6 +245,9 @@ OpResult Runtime::stop(std::string_view name)
     }
     if (a->role() == Role::Transport && a->state() == State::Running) {
         return {409, "use transport.set", {}};
+    }
+    if (a->role() == Role::Core && a->state() == State::Running) {
+        return {409, "always on", {}};
     }
     if (a->refs() > 0) {
         return {409, "refs > 0", {}};

@@ -79,7 +79,7 @@ Exactly one of `mqtt` / `coap` runs. RPC `applet` `transport.set` replies `sched
 | `metricsEnabled` | bool | true | Collect + publish system metrics |
 | `metricsPeriodS` | number | 10 | Period seconds (1…3600) |
 
-`applet` `stop` on `iot` pauses NTP / log upload / metrics; transport and RPC stay up. There is **no** separate `metrics` applet.
+`iot` is always-on (`Role::Core`) like transports — `applet` `stop`/`destroy` return `409 always on`. Gate NTP / logs / metrics via `config-set`, not stop. There is **no** separate `metrics` applet.
 
 ![iot config-set applies NTP, log, and metrics gates](docs/images/seq-iot-config.png)
 

@@ -11,11 +11,13 @@
 namespace cogitor::iot {
 
 /// Cloud client applet over the active transport.
-/// Gates NTP, log upload, and metrics publish/period. Transports stay separate.
+/// Gates NTP, log upload, and metrics publish/period. Always-on (`Role::Core`) —
+/// stop/destroy refused; toggle features via config-set.
 class IotApplet final : public embed::applet::Applet {
 public:
     const char* name() const override { return "iot"; }
     embed::applet::Kind kind() const override { return embed::applet::Kind::Builtin; }
+    embed::applet::Role role() const override { return embed::applet::Role::Core; }
     embed::applet::State state() const override { return state_; }
     size_t ramBytes() const override { return state_ == embed::applet::State::Running ? 3072 : 0; }
     const char* version() const override { return "1.0.0"; }
@@ -49,6 +51,7 @@ private:
 class IotFactory final : public embed::applet::Factory {
 public:
     const char* name() const override { return "iot"; }
+    embed::applet::Role role() const override { return embed::applet::Role::Core; }
     std::unique_ptr<embed::applet::Applet> create() override
     {
         return std::make_unique<IotApplet>();
