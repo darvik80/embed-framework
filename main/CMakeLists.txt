@@ -12,13 +12,6 @@ set(MAIN_REQUIRES
     esp_system
 )
 
-if(CONFIG_EMBED_APPLET_LUA)
-    list(APPEND MAIN_REQUIRES embed_lua)
-endif()
-if(CONFIG_EMBED_APPLET_WASM)
-    list(APPEND MAIN_REQUIRES embed_wasm)
-endif()
-
 idf_component_register(
     SRCS "main.cpp"
     INCLUDE_DIRS "."

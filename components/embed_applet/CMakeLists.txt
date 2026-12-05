@@ -4,25 +4,22 @@ idf_component_register(
         "src/runtime.cpp"
         "src/storage.cpp"
         "src/builtin.cpp"
-        "src/script_host.cpp"
-        "src/script_install.cpp"
-        "src/script_source.cpp"
-        "src/script_bridge.cpp"
+        "src/console.cpp"
+        "src/uart_applet.cpp"
+        "src/rpc_applet.cpp"
     INCLUDE_DIRS
         "include"
     REQUIRES
         embed
         embed_core
         cjson
-        fatfs
-        wear_levelling
+        spiffs
         freertos
         log
         nvs_flash
         esp_partition
-        esp_http_client
-        esp-tls
-        mbedtls
+        esp_timer
+        esp_driver_uart
 )
 
 target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_20)

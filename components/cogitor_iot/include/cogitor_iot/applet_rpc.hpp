@@ -4,10 +4,10 @@ namespace cogitor::iot {
 
 class IotService;
 
-/// Register RPC method `applet` and wire host hooks for Lua bindings.
+/// Register RPC methods `applet` (lifecycle / transfer) and `cmd` (console lines).
 void registerAppletRpc(IotService& iot);
 
-/// Publish reported.features / apps / transport (if connected).
+/// Publish reported features / apps / transport attributes.
 void publishAppletReported(IotService& iot);
 
 } // namespace cogitor::iot

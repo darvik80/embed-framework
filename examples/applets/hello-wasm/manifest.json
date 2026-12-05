@@ -1,9 +1,0 @@
-{
-  "name": "hello-wasm",
-  "title": "Hello WASM",
-  "version": "0.1.0",
-  "kind": "script",
-  "lang": "wasm",
-  "abi": 1,
-  "description": "Minimal Wasm3 applet (exports start + tick)"
-}

@@ -1,5 +1,5 @@
 version: "1.2.0"
-description: Applet runtime (builtin + script lifecycle) for embed-framework
+description: Applet runtime (builtins + uart/rpc console) for embed-framework
 dependencies:
   idf: ">=5.5"
   espressif/cjson: "^1.7.19"

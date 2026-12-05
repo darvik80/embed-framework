@@ -11,8 +11,6 @@
 
 #include <cstdio>
 #include <cstring>
-#include <dirent.h>
-#include <sys/stat.h>
 
 namespace embed::applet {
 
@@ -66,15 +64,6 @@ bool Runtime::registerFactory(std::unique_ptr<Factory> factory)
     return true;
 }
 
-bool Runtime::registerScriptAdopter(ScriptAdoptFn fn)
-{
-    if (!fn || scriptAdopterCount_ >= kMaxScriptAdopters) {
-        return false;
-    }
-    scriptAdopters_[scriptAdopterCount_++] = fn;
-    return true;
-}
-
 bool Runtime::adopt(std::unique_ptr<Applet> applet)
 {
     if (!applet || slotCount_ >= kMaxInstances) {
@@ -87,17 +76,16 @@ bool Runtime::adopt(std::unique_ptr<Applet> applet)
     return true;
 }
 
-bool Runtime::adoptScript(std::string_view name)
+void Runtime::forEach(void (*fn)(Applet& applet, void* ctx), void* ctx)
 {
-    if (!isValidName(name) || find(name)) {
-        return false;
+    if (!fn) {
+        return;
     }
-    for (size_t i = 0; i < scriptAdopterCount_; ++i) {
-        if (scriptAdopters_[i] && scriptAdopters_[i](*this, name)) {
-            return true;
+    for (size_t i = 0; i < slotCount_; ++i) {
+        if (slots_[i].applet) {
+            fn(*slots_[i].applet, ctx);
         }
     }
-    return false;
 }
 
 Factory* Runtime::findFactory(std::string_view name)
@@ -432,32 +420,6 @@ void Runtime::loadAutostart()
     }
 }
 
-void Runtime::discoverScripts()
-{
-    if (!storageMounted_) {
-        return;
-    }
-    DIR* dir = opendir(kAppsDir);
-    if (!dir) {
-        return;
-    }
-    while (dirent* ent = readdir(dir)) {
-        if (!ent->d_name[0] || ent->d_name[0] == '.') {
-            continue;
-        }
-        if (!isValidName(ent->d_name)) {
-            continue;
-        }
-        if (find(ent->d_name)) {
-            continue;
-        }
-        if (adoptScript(ent->d_name)) {
-            ESP_LOGI(TAG, "adopted script %s", ent->d_name);
-        }
-    }
-    closedir(dir);
-}
-
 void Runtime::bootstrap(const char* compiledTransport)
 {
     // Initial active transport = what main already started as IotTransport.
@@ -504,7 +466,6 @@ void Runtime::bootstrap(const char* compiledTransport)
         (void)start(f->name());
     }
 
-    discoverScripts();
     loadAutostart();
     notifyChanged();
 }
@@ -623,43 +584,17 @@ std::string Runtime::featuresReportedJson() const
 #if EMBED_APPLET_HAS_COAP
     cJSON_AddItemToArray(arr, cJSON_CreateString("transport-coap"));
 #endif
-#if EMBED_APPLET_HAS_LUA || EMBED_APPLET_HAS_WASM
-    // Gate for platform script editor (open / edit / install).
-    cJSON_AddItemToArray(arr, cJSON_CreateString("script"));
+#if EMBED_APPLET_HAS_UART
+    cJSON_AddItemToArray(arr, cJSON_CreateString("uart"));
 #endif
-#if EMBED_APPLET_HAS_LUA
-    cJSON_AddItemToArray(arr, cJSON_CreateString("lang:lua"));
-#endif
-#if EMBED_APPLET_HAS_WASM
-    cJSON_AddItemToArray(arr, cJSON_CreateString("lang:wasm"));
+#if EMBED_APPLET_HAS_RPC
+    cJSON_AddItemToArray(arr, cJSON_CreateString("cmd"));
 #endif
     char* printed = cJSON_PrintUnformatted(arr);
     cJSON_Delete(arr);
     std::string out = printed ? printed : "[]";
     free(printed);
     return out;
-}
-
-std::string Runtime::scriptReportedJson() const
-{
-#if !EMBED_APPLET_HAS_LUA && !EMBED_APPLET_HAS_WASM
-    return "{}";
-#else
-    cJSON* o = cJSON_CreateObject();
-    cJSON* langs = cJSON_AddArrayToObject(o, "langs");
-#if EMBED_APPLET_HAS_LUA
-    cJSON_AddItemToArray(langs, cJSON_CreateString("lua"));
-#endif
-#if EMBED_APPLET_HAS_WASM
-    cJSON_AddItemToArray(langs, cJSON_CreateString("wasm"));
-#endif
-    cJSON_AddBoolToObject(o, "editable", true);
-    char* printed = cJSON_PrintUnformatted(o);
-    cJSON_Delete(o);
-    std::string out = printed ? printed : "{}";
-    free(printed);
-    return out;
-#endif
 }
 
 } // namespace embed::applet

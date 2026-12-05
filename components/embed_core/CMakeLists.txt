@@ -23,6 +23,6 @@ idf_component_register(
         esp_driver_gpio
         app_update
     PRIV_REQUIRES
-        fatfs
+        spiffs
         mbedtls
 )

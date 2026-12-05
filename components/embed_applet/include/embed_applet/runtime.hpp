@@ -26,13 +26,10 @@ class Runtime {
 public:
     static constexpr size_t kMaxFactories = 8;
     static constexpr size_t kMaxInstances = 16;
-    static constexpr size_t kMaxScriptAdopters = 4;
 
     using ReportFn = void (*)(void* ctx);
     /// Returns ESP_OK when the live IotTransport was swapped.
     using TransportSwitchFn = esp_err_t (*)(const char* name, void* ctx);
-    /// Try adopt installed script dir `/storage/apps/<name>`; return true if claimed.
-    using ScriptAdoptFn = bool (*)(Runtime& rt, std::string_view name);
 
     static Runtime& instance();
 
@@ -43,14 +40,11 @@ public:
     [[nodiscard]] bool storageMounted() const { return storageMounted_; }
 
     bool registerFactory(std::unique_ptr<Factory> factory);
-    bool registerScriptAdopter(ScriptAdoptFn fn);
 
-    /// Register an already-constructed instance (e.g. discovered script).
+    /// Register an already-constructed instance.
     bool adopt(std::unique_ptr<Applet> applet);
-    /// Ask registered adopters to claim `/storage/apps/<name>`.
-    bool adoptScript(std::string_view name);
 
-    /// Drop instance from registry (files must be deleted by caller for scripts).
+    /// Drop instance from registry.
     OpResult erase(std::string_view name);
 
     OpResult create(std::string_view name);
@@ -73,13 +67,14 @@ public:
     [[nodiscard]] std::string appsReportedJson() const;
     [[nodiscard]] std::string transportReportedJson() const;
     [[nodiscard]] std::string featuresReportedJson() const;
-    /// reported.script — `{ "langs": ["lua","wasm"] }` when any engine is built.
-    [[nodiscard]] std::string scriptReportedJson() const;
 
-    /// Scan /storage/apps and load autostart from NVS.
+    /// Scan storage + load autostart from NVS; start transport + default builtins.
     void bootstrap(const char* compiledTransport);
 
     void notifyChanged();
+
+    /// Iterate installed instances (for console !APPS).
+    void forEach(void (*fn)(Applet& applet, void* ctx), void* ctx);
 
 private:
     Runtime() = default;
@@ -102,15 +97,12 @@ private:
     void* reportCtx_ = nullptr;
     TransportSwitchFn switchFn_ = nullptr;
     void* switchCtx_ = nullptr;
-    std::array<ScriptAdoptFn, kMaxScriptAdopters> scriptAdopters_{};
-    size_t scriptAdopterCount_ = 0;
 
     Factory* findFactory(std::string_view name);
     const Factory* findFactory(std::string_view name) const;
     int findSlotIndex(std::string_view name) const;
     void persistAutostart() const;
     void loadAutostart();
-    void discoverScripts();
     static void transportSwitchTask(void* arg);
 };
 

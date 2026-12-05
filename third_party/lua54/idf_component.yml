@@ -1,4 +1,0 @@
-version: "5.4.9"
-description: Vendored Lua 5.4.9 VM (third_party; used by embed_lua)
-dependencies:
-  idf: ">=5.5"

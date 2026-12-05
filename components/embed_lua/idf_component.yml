@@ -1,5 +1,0 @@
-version: "1.2.0"
-description: Lua 5.4 script applet engine for embed-framework
-dependencies:
-  idf: ">=5.5"
-  espressif/cjson: "^1.7.19"

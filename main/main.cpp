@@ -15,12 +15,6 @@
 #if EMBED_APPLET_HAS_COAP
 #include "cogitor_iot/coap_transport.hpp"
 #endif
-#if EMBED_APPLET_HAS_LUA
-#include "embed_lua/embed_lua.hpp"
-#endif
-#if EMBED_APPLET_HAS_WASM
-#include "embed_wasm/embed_wasm.hpp"
-#endif
 #if EMBED_APPLET_HAS_LED
 #include "embed_extra/led_strip_service.hpp"
 #endif
@@ -745,22 +739,16 @@ extern "C" void app_main() {
 
         auto& applets = embed::applet::Runtime::instance();
         if (applets.mountStorage() != ESP_OK) {
-            ESP_LOGW(TAG, "SPIFFS /storage mount failed — script install unavailable");
+            ESP_LOGW(TAG, "SPIFFS /storage mount failed — console !LS/!PUT unavailable");
         }
         embed::applet::registerDefaultBuiltins(applets);
-#if EMBED_APPLET_HAS_LUA
-        embed::script::registerLuaScriptAdopter(applets);
-#endif
-#if EMBED_APPLET_HAS_WASM
-        embed::script::registerWasmScriptAdopter(applets);
-#endif
         applets.bootstrap(transportPref);
         if (auto* iot = registry.getService<cogitor::iot::IotService>()) {
             cogitor::iot::registerAppletRpc(*iot);
         }
-        ESP_LOGI(TAG, "boot transport=%s (compiled mqtt=%d coap=%d lua=%d wasm=%d)",
+        ESP_LOGI(TAG, "boot transport=%s (compiled mqtt=%d coap=%d uart=%d rpc=%d)",
                  transportPref, EMBED_APPLET_HAS_MQTT, EMBED_APPLET_HAS_COAP,
-                 EMBED_APPLET_HAS_LUA, EMBED_APPLET_HAS_WASM);
+                 EMBED_APPLET_HAS_UART, EMBED_APPLET_HAS_RPC);
     } else if (!portal) {
         ESP_LOGW(TAG,
                  "Cogitor creds missing — config HTTP on STA; "

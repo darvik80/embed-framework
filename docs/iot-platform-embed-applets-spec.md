@@ -1,77 +1,114 @@
-# ТЗ для Cogitor IoT Platform: Applets и CoAP-транспорт
+# ТЗ для Cogitor IoT Platform: встроенные апплеты, консоль и CoAP
 
-> Редактор скриптов (features `script` / `lang:*`, RPC `source-*`):  
-> **[iot-platform-script-editor-spec.md](./iot-platform-script-editor-spec.md)**.
+Версия: v2 · Прошивка: `embed-framework` (ESP32-S3, ESP-IDF 5.5)
 
-Версия: черновик v1 · Прошивка: `embed-framework` (ESP32-S3, ESP-IDF 5.5) · Аналог на STM32 (`hello-stm32f4`) используется только как источник идей. Протокол здесь **новый**, его не нужно переносить 1:1.
-
-Документ описывает контракт между прошивкой и платформой. Внутреннее устройство прошивки в ТЗ не нужно.
+Документ определяет контракт между прошивкой `embed-framework` и Cogitor IoT Platform. Все апплеты в этой архитектуре встроены в прошивку. Загружаемые файлы являются данными и не исполняются как апплеты.
 
 ---
 
-## 1. Цель и границы v1
+## 1. Цель и границы
 
-**Цель.** Платформа видит у устройства два вида апплетов, управляет их жизненным циклом, устанавливает скриптовые апплеты с подписью и переключает транспорт между **MQTT** и **CoAP**.
+Платформа должна:
 
-**Входит в v1:**
-* Транспорт **CoAP полностью**: DTLS-PSK, POST-uplink, Observe-downlink, heartbeat вместо LWT.
-* Апплеты `builtin` (вшиты в прошивку, создаются и уничтожаются RPC).
-* Апплеты `script` на Lua (установка по URL, проверка SHA-256 и подписи, запуск/остановка).
-* RPC `applet` и `transport.set`.
-* Вкладка **Applets** в UI платформы.
+* обнаруживать поддержку апплетов и доступных транспортов через reported-атрибуты;
+* показывать встроенные апплеты `metrics`, `ota`, `led`, `mqtt`, `coap`, `uart`, `rpc`;
+* управлять созданием экземпляров и их жизненным циклом через RPC `applet`;
+* переключать единственный активный IoT-транспорт между MQTT и CoAP;
+* предоставлять операторскую консоль через UART и фильтрованный RPC `cmd`;
+* передавать файлы чанками в SPIFFS через общий консольный протокол;
+* поддерживать CoAP binding: DTLS-PSK, POST uplink и Observe downlink.
 
-**Не входит в v1:**
-* WASM, Python (зарезервированы в поле `lang`, но не обязательны).
-* Консоль `cmd` через UART (не используется на ESP32 в этой прошивке).
-* Установка прошивки (`fw`) через applets. OTA прошивки остаётся в `v1/o/*` как сейчас.
-* Chunk-установка через RPC (как в STM32-спеке). Вместо неё установка по URL.
-* Подпись прошивки Secure Boot. Её делает сторона проекта `embed-framework`. Платформа хранит и раздаёт уже подписанный бинарь OTA и приватного ключа Secure Boot не получает. Подпись script-апплетов (§8) — отдельная, её платформа делает сама.
+В эту спецификацию не входят:
 
----
+* динамически загружаемые исполняемые апплеты;
+* установка файлов по URL и редактор исходного кода;
+* проверка цифровой подписи загружаемых файлов;
+* динамическая загрузка исполняемого кода из SPIFFS.
 
-## 2. Термины
-
-| Термин | Значение |
-|---|---|
-| **builtin applet** | Код вшит в прошивку. Может быть создан (`create`) и уничтожен (`destroy`) RPC. Примеры: `metrics`, `led`, `ota`, `coap`, `mqtt`. |
-| **transport applet** | Особый `builtin` с ролью `transport`. Сейчас их два: `coap` и `mqtt`. Только один активен. |
-| **script applet** | Скрипт на Lua, установленный на устройство. Хранится в `/storage/apps/<name>/`. Создаётся `install`, удаляется `remove`. |
-| **kid** | Идентификатор ключа подписи. Позволяет ротацию ключей. |
+Действия `install-begin`, `install-chunk`, `install-end`, `install-abort` сохраняют обычный файл в SPIFFS. Название `install-*` сохранено как часть RPC-контракта платформы; оно не означает установку или запуск скриптового движка.
 
 ---
 
-## 3. Обнаружение поддержки (feature detection)
+## 2. Модель апплетов
 
-Устройство публикует в **reported**:
+### 2.1. Доступные апплеты
+
+| Имя | Роль | Назначение |
+|---|---|---|
+| `metrics` | обычный | Сбор и публикация метрик устройства |
+| `ota` | обычный | OTA-обновление прошивки |
+| `led` | обычный | Управление светодиодом |
+| `mqtt` | transport | IoT-транспорт MQTT |
+| `coap` | transport | IoT-транспорт CoAP |
+| `uart` | console | Строковая консоль через UART |
+| `rpc` | console | Та же консоль через RPC `cmd` и RPC-передачу файлов |
+
+Наличие конкретного апплета зависит от сборки прошивки. Фабрика отсутствующего при компиляции модуля не публикуется.
+
+### 2.2. Жизненный цикл
+
+Фабрика встроенного апплета создаёт экземпляр в runtime. Состояния:
+
+* `missing` — фабрика есть, экземпляр не создан;
+* `stopped` — экземпляр создан, но не запущен;
+* `running` — экземпляр запущен;
+* `failed` — запуск завершился ошибкой.
+
+Операции `create` и `destroy` управляют экземпляром встроенного апплета. Операции `start`, `stop`, `restart` управляют его работой. Запущенные обычные и консольные апплеты сохраняются в локальном списке автозапуска NVS. Desired-атрибут `apps` не применяется.
+
+Транспортные апплеты самоисключающие: активен только `mqtt` или `coap`. Их нельзя напрямую останавливать или перезапускать; используется `transport.set`.
+
+---
+
+## 3. Обнаружение поддержки
+
+Устройство публикует read-only reported-атрибуты:
 
 ```json
 {
   "features": [
     "applets",
-    "transport-coap",
     "transport-mqtt",
-    "script",
-    "lang:lua",
-    "lang:wasm"
+    "transport-coap",
+    "uart",
+    "cmd"
   ],
-  "script": { "langs": ["lua", "wasm"], "editable": true },
-  "transport": { "active": "coap", "available": ["coap", "mqtt"] },
+  "transport": {
+    "active": "coap",
+    "available": ["mqtt", "coap"]
+  },
   "apps": {
-    "coap":    { "kind": "builtin", "state": "running", "ram": 10468, "version": "1.0.0" },
-    "metrics": { "kind": "builtin", "state": "running", "ram": 2292,  "version": "1.0.0" },
-    "thermo":  { "kind": "script",  "state": "stopped", "ram": 0,     "version": "0.3.1" }
+    "coap": "running",
+    "mqtt": "stopped",
+    "metrics": "running",
+    "ota": "running",
+    "led": "running",
+    "uart": "running",
+    "rpc": "running"
   }
 }
 ```
 
-**Правила:**
-* Вкладка **Applets** видна, если `reported.features` содержит `"applets"`.
-* Редактор скриптов в вебморде (открыть / править / сохранить→install) — если `"script"` в `features`.
-  Языки редактора: наличие `"lang:lua"` / `"lang:wasm"` (дублируется в `reported.script.langs`).
-  `reported.script.editable: true` — устройство принимает `install` с исходником/артефактом.
-* `reported.apps` — отчёт о состоянии, **не** источник правды. Устройство **не** применяет `desired.apps`. Старое значение на платформе не запускает апплет после перезагрузки. Запуск и остановка только через RPC `applet`.
-* Автозапуск хранится на устройстве (NVS, namespace `applets`). Платформа его не задаёт.
-* `reported.apps` обновляется при изменении состояния и не реже раза в 5 минут.
+### 3.1. Features
+
+| Feature | Значение |
+|---|---|
+| `applets` | Доступен RPC `applet` и вкладка Applets |
+| `transport-mqtt` | В сборке есть транспорт `mqtt` |
+| `transport-coap` | В сборке есть транспорт `coap` |
+| `uart` | В сборке есть UART-консоль |
+| `cmd` | В сборке есть апплет `rpc` и метод `cmd` |
+
+Платформа не должна предполагать наличие feature, которого нет в массиве. Прошивка публикует только features из таблицы выше.
+
+### 3.2. Apps и transport
+
+* `reported.apps` содержит текущие состояния созданных экземпляров.
+* Фабрики в состоянии `missing` видны через RPC `applet/list`, но могут отсутствовать в `reported.apps`.
+* `reported.apps` — отчёт, а не источник команд. Платформа не пишет `desired.apps`.
+* `reported.transport.active` — фактически активный транспорт.
+* `reported.transport.available` строится по транспортным фабрикам текущей прошивки.
+* Отчёт обновляется при изменении runtime и после подключения IoT-сервиса.
 
 ---
 
@@ -87,19 +124,20 @@
 | PSK key | 32-байтный секрет из поля `dtls.psk` ответа платформы (hex). Это **не** строка access token (MQTT password). Выдаётся при создании и перевыпуске устройства. |
 | Content-Format | `50` (`application/json`) |
 
-**Правила:**
+Правила:
+
 * Платформа обязана отклонить DTLS-сессию с неизвестным identity.
 * PSK — 32 байта случайных данных. Платформа отдаёт его в `dtls.psk` вместе с `identity` и `uri` (`coaps://<host>:5684`).
 * Ротация (`rotate_device_token`) меняет и токен MQTT, и PSK. Старая DTLS-сессия отклоняется. Устройство переподключается с новыми данными.
-* Платформа уже отдаёт `dtls` в ответе `create_device`: endpoint `coaps://iot-mqtt.cogitor.dev:5684`, identity `{product}.{device}`.
+* Платформа отдаёт `dtls` в ответе `create_device`: endpoint `coaps://iot-mqtt.cogitor.dev:5684`, identity `{product}.{device}`.
 
 ### 4.2. Uplink: POST
 
-Путь ресурса совпадает с **короткой** формой MQTT-топика (`v1/t` → `/v1/t`). Тело — JSON, как в MQTT-спецификации (`id`, `code`, `message`, `data` и т. д.).
+Путь ресурса совпадает с короткой формой MQTT-топика (`v1/t` соответствует `/v1/t`). Тело — JSON того же формата, что и в MQTT (`id`, `code`, `message`, `data` и другие поля конкретного сообщения).
 
 | Назначение | CoAP | Эквивалент MQTT |
 |---|---|---|
-| Heartbeat / presence | `POST /v1/s` | `v1/s` (LWT) — см. §4.4 |
+| Heartbeat / presence | `POST /v1/s` | `v1/s` (LWT), см. §4.4 |
 | Telemetry | `POST /v1/t` | `v1/t` |
 | Events | `POST /v1/e` | `v1/e` |
 | Attr report | `POST /v1/a` | `v1/a` |
@@ -112,67 +150,76 @@
 | OTA progress | `POST /v1/o/p` | `v1/o/p` |
 | Logs | `POST /v1/l` | `v1/l` |
 
-**Тип сообщения:** `CON` для всех uplink. Ответ `2.04 Changed` означает приём. Ошибка сервера — `5.xx`, устройство повторяет с backoff.
+Все uplink-сообщения используют тип `CON`. Ответ `2.04 Changed` означает приём. При `5.xx` устройство повторяет запрос с backoff.
 
 ### 4.3. Downlink: Observe
 
-Downlink через **Observe** (RFC 7641). Устройство подписывается GET-запросом с `Observe: 0` на ресурсы:
+Downlink использует Observe (RFC 7641). Устройство подписывается GET-запросом с `Observe: 0`:
 
 | Ресурс | Эквивалент MQTT |
 |---|---|
 | `/v1/a/upd` | `v1/me/a/upd` (desired) |
-| `/v1/r/cmd` | `v1/me/r/req` (RPC) — **not** `/v1/r/req` |
+| `/v1/r/cmd` | `v1/me/r/req` (RPC), **не** `/v1/r/req` |
 | `/v1/o/upd` | `v1/me/o/upd` (OTA update/cancel) |
 
-> Платформа (prod) регистрирует Observe только на эти три ресурса. Пути `a/res`, `r/req`, `r/cres`, `n/res`, `o/can` из раннего черновика **не** обслуживаются CoAP-сервером.
+Платформа регистрирует Observe только на этих трёх ресурсах. Пути `a/res`, `r/req`, `r/cres`, `n/res`, `o/can` из ранних черновиков CoAP-сервер не обслуживает.
 
-**Правила:**
-* После reboot и после смены транспорта устройство переподписывается. Платформа не хранит observe-состояние дольше сессии.
-* Notification содержит JSON того же вида, что и MQTT-payload.
-* Устройство offline во время нотификации: поведение очереди (хранить ли, сколько времени) не определено. Открытый вопрос §12.2.
+Правила:
+
+* После reboot и после смены транспорта устройство переподписывается.
+* Платформа не хранит Observe-состояние дольше DTLS-сессии.
+* Notification содержит JSON того же формата, что и MQTT payload.
+* Политика очереди нотификаций для offline-устройства определяется платформой.
 
 ### 4.4. Presence без LWT
 
-В CoAP нет Last Will. Поэтому presence строится на heartbeat:
+В CoAP нет Last Will. Presence строится на heartbeat:
 
-* Устройство отправляет `POST /v1/s` с `{"id":"<n>","online":true,"ts":<ms>}` каждые **60 с** (по умолчанию, конфигурируемо 30–300 с).
-* Между heartbeat — CoAP **ping** (пустое CON-сообщение) для поддержки NAT-сессии.
-* Платформа помечает устройство **offline**, если пропущено **3 heartbeat подряд** (по умолчанию ~180 с).
+* устройство отправляет `POST /v1/s` с `{"id":"<n>","online":true,"ts":<ms>}` каждые **60 с** по умолчанию; допустимый конфигурируемый диапазон — 30–300 с;
+* между heartbeat устройство отправляет CoAP ping — пустое CON-сообщение — для поддержки NAT-сессии;
+* платформа помечает устройство offline после трёх пропущенных heartbeat подряд, по умолчанию примерно через 180 с.
 
-**Следствие для UI:** для CoAP-устройства переход в `offline` занимает до ~3 минут. Для MQTT — почти мгновенно (LWT). UI должен показывать это в подсказке.
+Для CoAP переход в offline занимает до трёх минут. Для MQTT он почти мгновенный благодаря LWT. UI должен объяснять эту разницу.
 
 ### 4.5. RPC-семантика
 
-* Конверт RPC идентичен MQTT: `{ "id", "method", "params" }`, ответ `{ "id", "code", "message", "data" }`.
-* Таймаут 30 с, `408` при отсутствии ответа (как в MQTT).
-* Коды ошибок — таблица §6.4 MQTT-спеки плюс коды §6.4 этого ТЗ.
-* **Блочная передача (RFC 7959)** обязательна для тел больше **1 КБ**. Платформа при отправке payload > 1 КБ использует Block2/Block1. Устройство принимает Block1 для downlink.
+* Конверт запроса идентичен MQTT: `{ "id", "method", "params" }`.
+* Конверт ответа: `{ "id", "code", "message", "data" }`.
+* Таймаут платформы — 30 с; при отсутствии ответа используется `408`.
+* Коды прикладных ошибок приведены в §8.
+* Блочная передача RFC 7959 обязательна для payload больше 1 КБ. Платформа использует Block1/Block2, устройство принимает Block1 для downlink.
 
 ### 4.6. Один активный транспорт
 
-* Решено: транспорты **самоисключающие**. Одновременно у устройства одна сессия: MQTT или CoAP.
-* Переключение через RPC `applet` `transport.set` (см. §5.6): устройство сначала закрывает текущий транспорт, затем открывает новый.
-* Во время переключения устройство может быть `offline` до 30 с.
-* Платформа не держит две активные сессии одного устройства. Если пришла вторая сессия (например, после сбоя), старая закрывается, активным считается транспорт из `reported.transport.active`. Политика при гонке — §12.3.
+* Одновременно работает одна IoT-сессия: MQTT или CoAP.
+* Переключение выполняется RPC `applet` с `action: "transport.set"`.
+* Устройство отвечает до переключения, ждёт примерно 400 мс, закрывает текущий транспорт и открывает выбранный.
+* Во время переключения устройство может быть offline до 30 с.
+* После успешного переключения обновляются `reported.transport.active` и состояния транспортных апплетов.
+* Если одновременно появились две сессии устройства, платформа закрывает старую и принимает новую.
 
 ---
 
 ## 5. RPC `applet`
 
-Все вызовы: `method: "applet"`, поле `params.action`.
+Все операции используют `method: "applet"` и `params.action`.
 
 ### 5.1. `list`
+
+Запрос:
 
 ```json
 { "id": "1", "method": "applet", "params": { "action": "list" } }
 ```
 
 Ответ `data`:
+
 ```json
 {
   "applets": [
-    { "name": "coap",   "kind": "builtin", "state": "running", "ram": 10468, "refs": 1, "version": "1.0.0" },
-    { "name": "thermo", "kind": "script",  "state": "stopped", "ram": 0,     "refs": 0, "version": "0.3.1" }
+    { "name": "coap", "kind": "builtin", "state": "running", "ram": 16384, "refs": 0, "version": "1.0.0" },
+    { "name": "mqtt", "kind": "builtin", "state": "stopped", "ram": 0, "refs": 0, "version": "1.0.0" },
+    { "name": "led", "kind": "builtin", "state": "missing", "ram": 0, "refs": 0, "version": "1.0.0" }
   ]
 }
 ```
@@ -180,331 +227,421 @@ Downlink через **Observe** (RFC 7641). Устройство подписы�
 | Поле | Тип | Описание |
 |---|---|---|
 | `name` | string | `[a-z0-9_-]{1,15}` |
-| `kind` | enum | `builtin` \| `script` |
-| `state` | enum | `running` \| `stopped` \| `failed` \| `missing` |
-| `ram` | number | байт, `0` если остановлен |
-| `refs` | number | сколько запущенных апплетов зависят от этого |
-| `version` | string | semver из манифеста; для builtin без манифеста — `"1.0.0"` |
+| `kind` | string | В этой архитектуре всегда `builtin` |
+| `state` | enum | `running`, `stopped`, `failed`, `missing` |
+| `ram` | number | Оценка памяти в байтах; `0` для `stopped` и `missing` |
+| `refs` | number | Число запущенных зависимых апплетов |
+| `version` | string | Версия встроенного апплета |
 
-### 5.2. `info`
+### 5.2. `status`
 
 ```json
-{ "id": "2", "method": "applet", "params": { "action": "info", "name": "thermo" } }
+{ "id": "2", "method": "applet", "params": { "action": "status" } }
 ```
 
-Ответ `data`:
+Ответ:
+
 ```json
 {
-  "name": "thermo", "kind": "script", "state": "stopped", "ram": 0, "refs": 0,
-  "manifest": {
-    "title": "Thermo logger",
-    "version": "0.3.1",
-    "description": "Reads sensor, publishes telemetry every N seconds",
-    "lang": "lua",
-    "abi": 1,
-    "exports": [],
-    "deps": [],
-    "properties": [
-      { "key": "periodS", "type": "number", "label": "Period, s", "default": 30, "min": 5, "max": 3600 },
-      { "key": "logLevel", "type": "enum", "label": "Log level", "values": ["debug","info","warn","error"], "default": "info" }
-    ]
-  },
-  "config": { "periodS": 60 }
+  "apps": {
+    "metrics": "running",
+    "ota": "running",
+    "led": "stopped",
+    "mqtt": "stopped",
+    "coap": "running",
+    "uart": "running",
+    "rpc": "running"
+  }
 }
 ```
 
-* `config` отсутствует, если на устройстве нет сохранённого конфига. Тогда UI использует `default` из манифеста.
-* Для `builtin` апплета `manifest` приходит с `kind: "builtin"` и может иметь пустой `properties`.
+`status` — компактный опрос. Для полей `ram`, `refs`, `version` используется `list`.
 
-### 5.3. `status`
+### 5.3. `info`
 
 ```json
-{ "id": "3", "method": "applet", "params": { "action": "status" } }
+{ "id": "3", "method": "applet", "params": { "action": "info", "name": "rpc" } }
 ```
 
-Ответ: `{ "apps": { "<name>": "<state>", ... } }`. Нужен для быстрого опроса без `list`.
+Пример ответа:
 
-### 5.4. `create` / `destroy` (только `builtin`)
+```json
+{
+  "name": "rpc",
+  "kind": "builtin",
+  "state": "running",
+  "ram": 2048,
+  "refs": 0,
+  "version": "1.0.0",
+  "manifest": {
+    "kind": "builtin",
+    "abi": 1,
+    "title": "RPC Console"
+  }
+}
+```
+
+Если апплет поддерживает конфигурацию, ответ дополнительно содержит `config`. Для фабрики без созданного экземпляра возвращаются `state: "missing"`, `ram: 0`, `refs: 0` и минимальный builtin-манифест.
+
+### 5.4. `create` и `destroy`
 
 ```json
 { "id": "4", "method": "applet", "params": { "action": "create", "name": "led" } }
 { "id": "5", "method": "applet", "params": { "action": "destroy", "name": "led" } }
 ```
 
-* `create` — создаёт экземпляр из фабрики прошивки. Ошибка `404 unknown builtin`, если фабрики с таким именем нет. Ошибка `409 already exists`, если апплет уже создан.
-* `destroy` — освобождает ресурсы. `409 stop applet before destroy`, если он запущен. `409 transport applet`, если это активный транспорт.
-* Список доступных фабрик отдаёт `list` (с `state: "missing"` для не созданных).
+* `create` создаёт экземпляр из фабрики прошивки.
+* Повторный `create` возвращает `409 already exists`.
+* Неизвестная или не включённая в сборку фабрика возвращает `404 unknown builtin`.
+* `destroy` разрешён только для остановленного builtin-экземпляра.
+* Активный транспорт уничтожить нельзя.
+* `destroy` удаляет экземпляр runtime, но не код из прошивки и не файлы SPIFFS.
 
-### 5.5. `start` / `stop` / `restart`
+### 5.5. `start`, `stop`, `restart`
 
 ```json
-{ "id": "6", "method": "applet", "params": { "action": "start", "name": "thermo" } }
+{ "id": "6", "method": "applet", "params": { "action": "start", "name": "metrics" } }
+{ "id": "7", "method": "applet", "params": { "action": "stop", "name": "metrics" } }
+{ "id": "8", "method": "applet", "params": { "action": "restart", "name": "metrics" } }
 ```
 
-* `start` загружает апплет (builtin — инициализирует, script — загружает Lua) и обновляет автозапуск.
-* `stop` выгружает. `409` при `refs > 0`, при `kind: transport` и активном транспорте, или при `destroy` в процессе.
-* `restart` = `stop` + `start`.
-* Ошибка загрузки: `409` с текстом причины (например, `out of memory`).
-* Для транспорта `stop` и `restart` не выполняются напрямую — только через `transport.set`.
+* `start` запускает созданный экземпляр и добавляет обычный апплет в локальный автозапуск.
+* `stop` останавливает апплет и удаляет его из локального автозапуска.
+* `restart` выполняет `stop`, затем `start`.
+* При `refs > 0` остановка возвращает `409 refs > 0`.
+* Ошибка выделения памяти при запуске возвращает `409 out of memory`.
+* Для `mqtt` и `coap` эти действия возвращают `409 use transport.set`.
+* Остановка `rpc` делает последующие `cmd` и `install-*` недоступными до нового запуска `rpc`.
 
 ### 5.6. `transport.set`
 
 ```json
-{ "id": "7", "method": "applet", "params": { "action": "transport.set", "transport": "mqtt" } }
+{
+  "id": "9",
+  "method": "applet",
+  "params": { "action": "transport.set", "transport": "mqtt" }
+}
 ```
 
-Ответ: `code: 0`, `message: "scheduled"`. Переключение выполняется через ~400 мс, после отправки ответа. Устройство на время переключения может быть `offline`.
+Успешный ответ:
 
-### 5.7. `install` (script applet)
+```json
+{ "id": "9", "code": 0, "message": "scheduled" }
+```
 
-Установка по URL. Устройство само скачивает артефакт по HTTPS.
+Переключение начинается примерно через 400 мс после ответа. Если выбран уже активный транспорт, ответ — `0 ok`. Недоступный в сборке транспорт возвращает `404`.
+
+### 5.7. `config-get` и `config-set`
+
+```json
+{ "id": "10", "method": "applet", "params": { "action": "config-get", "name": "metrics" } }
+```
+
+Ответ `data` — объект конфигурации или `{}`, если сохранённой конфигурации нет.
 
 ```json
 {
-  "id": "8",
+  "id": "11",
   "method": "applet",
   "params": {
-    "action": "install",
-    "name": "thermo",
-    "url": "https://cdn.example.com/apps/thermo-0.3.1.lua",
-    "sha256": "9f2c…(64 hex)",
-    "size": 4305,
-    "signature": "MEUCIQ…(base64, DER ECDSA P-256)",
-    "kid": "platform-2026-01",
-    "manifestUrl": "https://cdn.example.com/apps/thermo-0.3.1.json",
-    "manifestSha256": "…(64 hex)",
-    "manifestSignature": "MEYCIQ…(base64, DER ECDSA P-256)"
+    "action": "config-set",
+    "name": "metrics",
+    "config": { "periodS": 60 }
   }
 }
 ```
 
-**Ответ:** `code: 202`, `message: "accepted"`, `data: { "job": "install-thermo-1" }`.
+* Возможность записи и допустимые поля определяет конкретный builtin-апплет.
+* Неподдерживаемое поле возвращает `400 unknown property`.
+* Неверное значение возвращает `400 bad value`.
+* Ошибка сохранения возвращает `500 config write failed`.
+* Платформа не должна показывать форму конфигурации, если `info.manifest.properties` отсутствует или пуст.
 
-**Опрос статуса:** `{ "action": "install-status", "job": "install-thermo-1" }`. Ответ `data`:
-```json
-{ "job": "install-thermo-1", "stage": "download", "progress": 40, "error": null }
-```
-`stage`: `download` → `verify` → `write` → `done` | `failed`. Опрос раз в 2 с.
+### 5.8. Передача файла: `install-*`
 
-**Правила:**
-* Апплет с таким именем должен быть `stopped`. Иначе `409 stop applet before install`.
-* `size` ≤ **64 КБ** (ограничение v1).
-* `kind`, `lang`, `abi` берутся из манифеста. `builtin` установить нельзя (`409 cannot install builtin`).
-* Устройство сверяет `sha256` и подпись `signature` по ключу `kid` до записи в рабочий путь. Ошибка → файл не появляется.
-* Старый артефакт не трогается до успешного `done`. Запись атомарная (временный файл + rename).
-* Установка не меняет автозапуск. Для запуска — `start`.
-* Прервать установку: `install-abort` с `job`. Устройство удаляет временный файл.
+Этот контракт передаёт файл в SPIFFS `/storage`. Он не устанавливает исполняемый апплет, не проверяет формат исполняемого кода или цифровую подпись и не меняет автозапуск.
 
-### 5.8. `remove` (только `script`)
-
-`{ "action": "remove", "name": "thermo" }`. `409 stop applet before remove`, если запущен. `404`, если не установлен. Удаляет каталог `/storage/apps/<name>/`.
-
-### 5.9. `config-get` / `config-set`
-
-```json
-{ "id": "9", "method": "applet", "params": { "action": "config-set", "name": "thermo", "config": { "periodS": 120 } } }
-```
-
-* Ключи вне `manifest.properties` → `400 unknown property`.
-* Тип и диапазон проверяются по `type`, `values`, `min`, `max`. Ошибка → `400 bad value`.
-* Конфиг сохраняется атомарно. Применяется при следующем `start`/`restart`.
-* Размер конфига ограничен **2 КБ**.
-
-### 5.10. `source-get` / `source-begin` / `source-chunk` / `source-commit` (редактор)
-
-RPC params ≤ ~1.2 КБ → контент **чанками** (≤ **384** байт decoded / чанк, `encoding: base64`).
-
-**Выгрузка** (открыть в редакторе):
-```json
-{ "action": "source-get", "name": "thermo", "offset": 0, "max": 384 }
-```
-`data`:
 ```json
 {
-  "name": "thermo", "lang": "lua", "encoding": "base64",
-  "size": 1200, "sha256": "…", "offset": 0, "length": 384, "eof": false,
-  "content": "…", "manifest": { … }
+  "id": "12",
+  "method": "applet",
+  "params": {
+    "action": "install-begin",
+    "name": "profile",
+    "path": "apps/profile.bin",
+    "size": 4305,
+    "crc32": "77702bc2"
+  }
 }
 ```
-Повторять с `offset += length`, пока `eof: true`. `manifest` только при `offset: 0`.
 
-**Загрузка** (сохранить из редактора; апплет должен быть `stopped`):
+`path` задаётся относительно `/storage`. Если поле отсутствует, используется `apps/<name>.bin`.
+
 ```json
-{ "action": "source-begin", "name": "thermo", "lang": "lua", "size": 1200, "sha256": "…64 hex" }
-{ "action": "source-chunk", "name": "thermo", "offset": 0, "data": "<base64>" }
-{ "action": "source-commit", "name": "thermo", "manifest": { "name":"thermo", "lang":"lua", … } }
+{
+  "id": "13",
+  "method": "applet",
+  "params": {
+    "action": "install-chunk",
+    "seq": 0,
+    "crc32": "5e6f7a8b",
+    "data": "<base64>"
+  }
+}
 ```
-`source-abort` сбрасывает незавершённую загрузку. После `commit` устройство пишет `main.lua`/`main.wasm`, проверяет sha256, делает `adopt`.
 
-Альтернатива без чанков: `install` по HTTPS URL (CDN/каталог платформы).
+```json
+{ "id": "14", "method": "applet", "params": { "action": "install-end" } }
+{ "id": "15", "method": "applet", "params": { "action": "install-abort" } }
+```
+
+Правила:
+
+* требуется запущенный апплет `rpc`, иначе `503 rpc applet is not running`;
+* одновременно поддерживается одна передача;
+* новый `install-begin` прерывает незавершённую передачу;
+* чанк содержит не более 192 байт до base64-кодирования;
+* `seq` начинается с `0` и увеличивается на единицу;
+* `crc32` чанка считается по декодированным байтам;
+* CRC-32 всего файла задаётся в `install-begin`;
+* `install-end` проверяет итоговые размер и CRC-32;
+* `install-abort` закрывает передачу и удаляет незавершённый файл;
+* ответ каждого шага содержит `data.reply` с ответом общей консоли.
+
+Примеры `data.reply`:
+
+```text
+!OK READY
+!OK 0
+!OK STORED 4305
+!OK ABORTED
+```
+
+Передача напрямую пишет целевой файл SPIFFS. Платформа не должна считать операцию атомарной заменой существующего файла и не должна использовать её для обновления исполняемого кода.
 
 ---
 
-## 6. Ошибки
+## 6. Общий консольный протокол `uart` и `rpc`
 
-### 6.1. Сводка кодов
+Апплеты `uart` и `rpc` используют один парсер строк. UART принимает строки с обязательным начальным `!`. В RPC `cmd` начальный `!` необязателен. Командное слово регистронезависимо.
 
-| Code | message (пример) | Значение |
+Максимальная длина строки — 317 байт полезного текста. Максимальный ответ — 511 байт.
+
+### 6.1. Команды
+
+| Команда | Назначение | Типичный ответ |
 |---|---|---|
-| `0` | `ok` / `scheduled` | Успех |
-| `202` | `accepted` | Установка принята, см. `install-status` |
-| `400` | `unknown property` / `bad value` / `invalid name` | Неверные параметры |
-| `404` | `unknown builtin` / `not installed` / `unknown action` | Нет объекта или действия |
-| `408` | — | Таймаут (на стороне платформы) |
-| `409` | `stop applet before install/remove/destroy` / `refs > 0` / `out of memory` / `transport applet` / `cannot install builtin` / `already exists` | Конфликт состояния |
-| `422` | `sha256 mismatch` / `signature invalid` / `size mismatch` / `unknown kid` | Артефакт не прошёл проверку |
-| `500` | `storage write failed` / `download failed` | Ошибка устройства |
-| `503` | `applet runtime busy` | Runtime не готов (например, загрузка) |
+| `!PING` | Проверка доступности консоли | `!OK PONG` |
+| `!LS flash [dir]` | Список каталога SPIFFS `/storage` | `!OK name:size,dir/` |
+| `!PUT flash <path> <size> <crc32>` | Начало записи файла | `!OK READY` |
+| `!D <seq> <crc32> <base64>` | Передача чанка до 192 байт | `!OK <seq>` |
+| `!END` | Проверка размера и CRC, завершение | `!OK STORED <bytes>` |
+| `!ABORT` | Прерывание текущей записи | `!OK ABORTED` |
+| `!RM flash <path>` | Удаление файла | `!OK` |
+| `!APPS` | Состояния созданных апплетов | `!OK name=state,...` |
+| `!START <name>` | Запуск апплета | `!OK` |
+| `!STOP <name>` | Остановка апплета | `!OK` |
+| `!BOOT [normal\|safe]` | Чтение или выбор boot mode | `!OK mode=...` |
+| `!REBOOT` | Перезагрузка устройства | `!OK` |
 
-### 6.2. Поведение UI при ошибках
+Ошибки имеют вид `!ERR <reason>\n`.
 
-* `409 out of memory` при `start` — подсказка: «Перезагрузите устройство: память фрагментирована».
-* `422` при `install` — не повторять автоматически. Показать `kid` и `sha256` для диагностики.
-* `408` при `transport.set` — не означает провал. Проверить `reported.transport.active` через 60 с.
+### 6.2. Файловые команды
 
----
+Единственный volume — `flash`; он соответствует SPIFFS, смонтированной в `/storage`.
 
-## 7. Манифест script applet
+Последовательность записи:
 
-Файл `<name>-<version>.json`, поля:
+```text
+!PUT flash apps/profile.bin 5 3610a686
+!D 0 3610a686 aGVsbG8=
+!END
+```
 
-| Поле | Тип | Обязательно | Описание |
-|---|---|---|---|
-| `name` | string | да | `[a-z0-9_-]{1,15}`, совпадает с именем установки |
-| `title` | string | да | Название в UI |
-| `version` | string | да | semver |
-| `kind` | `"script"` | да | |
-| `lang` | `"lua"` \| `"wasm"` | да | только языки из `features` (`lang:lua` / `lang:wasm`) или `reported.script.langs` |
-| `abi` | number | да | Версия ABI API для скриптов. Прошивка отклонит, если не поддерживает. |
-| `minFirmware` | string | нет | Минимальная версия прошивки |
-| `description` | string | нет | |
-| `exports` | string[] | нет | Имена, которые апплет экспортирует другим |
-| `deps` | string[] | нет | Имена апплетов, которые нужны до запуска |
-| `properties` | object[] | нет | См. §5.2 |
+* `size` — десятичное число байт.
+* CRC-32 передаётся hex-строкой.
+* Данные `!D` кодируются base64.
+* Чанки принимаются строго по порядку.
+* При неверном CRC чанка данные не записываются.
+* При неверном итоговом размере или CRC незавершённый файл удаляется.
+* `!LS flash` показывает содержимое корня `/storage`.
+* Пути передаются относительно `/storage`.
 
-Артефакт — один Lua-файл (`main.lua`). Размер ≤ 64 КБ.
+### 6.3. Ограничения lifecycle-команд
 
----
-
-## 8. Подпись
-
-* Алгоритм: **ECDSA P-256 + SHA-256** (`signAlg` не передаётся, фиксирован).
-* Подпись вычисляется по **сырым байтам** артефакта (то, что скачивает устройство), не по манифесту и не по base64.
-* Манифест подписывается отдельно: `manifestSignature` по байтам манифеста, `manifestSha256` — их хэш. Устройство проверяет оба до записи.
-* `kid` выбирает публичный ключ, вшитый в прошивку. Список `kid` поставляется вместе с прошивкой.
-* Приватный ключ хранится **только** на платформе (KMS или аналог). В репозиторий и логи не попадает.
-* Ротация: новый `kid` добавляется в прошивку до того, как платформа начнёт его использовать. Старый `kid` удаляется только после обновления парка устройств.
+* `!STOP uart`, `!STOP rpc`, `!STOP mqtt`, `!STOP coap` запрещены; ответ — `!ERR stop via applet RPC, not console`.
+* Транспорт переключается только через RPC `applet/transport.set`.
+* Управление консольными апплетами выполняется RPC `applet`, чтобы команда не уничтожила собственный канал ответа.
 
 ---
 
-## 9. Каталог апплетов (платформа)
+## 7. RPC `cmd`
 
-### 9.1. Модель данных
+RPC `cmd` предоставляет фильтрованный доступ к общей консоли.
 
-Для каждого `product`:
-* `applet`: `name`, `kind`, `lang`, `title`, `description`.
-* `applet_version`: `applet_id`, `version`, `size`, `sha256`, `signature`, `kid`, `artifact_url`, `manifest_url`, `manifest_sha256`, `abi`, `created_at`, `changelog`.
+Запрос:
 
-### 9.2. Загрузка
+```json
+{ "id": "20", "method": "cmd", "params": { "line": "APPS" } }
+```
 
-* Пользователь загружает `.lua` + `.json` в UI (или через API).
-* Платформа считает `sha256`, валидирует манифест (§7), **подписывает** артефакт и манифест приватным ключом, сохраняет в артефакт-хранилище (`artifact_url` — HTTPS, с именем, включающим `sha256`).
-* Перезапись существующей версии запрещена. Новая версия — новая запись.
+Ответ:
 
-### 9.3. Установка на устройство
+```json
+{
+  "id": "20",
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "reply": "!OK metrics=running,ota=running,coap=running,rpc=running\n"
+  }
+}
+```
 
-* В UI выбирается версия из каталога → платформа вызывает `install` с полями из `applet_version`.
-* Перед `install` платформа вызывает `applet` `info` (или `list`), проверяет `state: stopped` и предлагает `Stop`.
-* Прогресс — `install-status` каждые 2 с.
+Правила:
 
-### 9.4. Обновление
+* метод доступен только при запущенном апплете `rpc`;
+* разрешены `PING`, `LS`, `RM`, `APPS`, `START`, `STOP`, `BOOT`;
+* `REBOOT` запрещён через `cmd`;
+* потоковые команды `PUT`, `D`, `END`, `ABORT` запрещены через `cmd`;
+* для передачи файлов платформа использует `applet/install-*`;
+* запрещённая команда возвращается в `data.reply` как `!ERR command not allowed over RPC\n`;
+* пустая, слишком длинная или некорректная строка возвращает RPC-ошибку `400 bad line`;
+* остановленный `rpc` возвращает `503 rpc applet is not running`.
 
-* Если `reported.apps[name].version` < версии в каталоге, показать **Update available**.
+Отдельный штатный RPC `reboot` следует использовать для удалённой перезагрузки. Консольная команда `!REBOOT` предназначена только для UART.
 
 ---
 
-## 10. UI: вкладка Applets
+## 8. Ошибки
 
-Видна при `"applets"` в `reported.features`.
+| Code | Пример `message` | Значение |
+|---|---|---|
+| `0` | `ok`, `scheduled` | Успех |
+| `400` | `invalid name`, `bad value`, `unknown property`, `bad line` | Неверные параметры |
+| `404` | `unknown builtin`, `not installed`, `unknown action`, `mqtt not built` | Объект, фабрика или действие отсутствуют |
+| `408` | timeout | Платформа не получила ответ вовремя |
+| `409` | `already exists`, `refs > 0`, `out of memory`, `use transport.set`, `transport applet` | Конфликт состояния |
+| `422` | `chunk crc mismatch`, `file crc mismatch`, `size mismatch` | Повреждение или неполнота передаваемых данных |
+| `500` | `config write failed`, `write_begin failed`, `write_chunk failed`, `write_end failed` | Ошибка устройства или SPIFFS |
+| `503` | `rpc applet is not running`, `applet runtime busy` | Требуемый runtime временно недоступен |
 
-### 10.1. Сводка
-* `Running: N / Total`.
-* `Applets RAM: X KB` (сумма `ram` по запущенным).
-* Блок **Transport**: активный (`coap` / `mqtt`) и кнопка переключения. Переключение показывает подтверждение с текстом «Устройство может быть offline до 30 с».
+Для `install-*` RPC-оболочка возвращает `code: 0`, если строка была передана консольному parser. Результат самой файловой операции находится в `data.reply` и может начинаться с `!ERR`. Платформа обязана проверять и `code`, и `data.reply`.
 
-### 10.2. Таблица апплетов
+При `408` после `transport.set` нельзя сразу считать переключение неуспешным: текущий транспорт мог закрыться до доставки ответа. Платформа повторно проверяет `reported.transport.active` после восстановления связи.
+
+---
+
+## 9. Хранилище
+
+* Файловое хранилище — SPIFFS, точка монтирования `/storage`.
+* Console volume `flash` всегда означает `/storage`.
+* Раздел `storage` **не зашифрован flash encryption**.
+* SPIFFS не используется как источник динамического исполняемого кода.
+* Код всех апплетов находится в образе прошивки.
+* NVS namespace `applets` хранит локальный автозапуск и выбранный транспорт.
+* Удаление или запись файла в `/storage` не создаёт, не запускает и не уничтожает builtin-апплет.
+
+SPIFFS нельзя монтировать на flash-encrypted partition в используемой конфигурации ESP-IDF. Разделы приложения и OTA могут оставаться зашифрованными; `storage` остаётся plaintext.
+
+---
+
+## 10. Требования к UI платформы
+
+### 10.1. Вкладка Applets
+
+Вкладка видна, если `reported.features` содержит `applets`.
+
+Сводка:
+
+* `Running: N / Total`;
+* `Applets RAM: X KB`;
+* активный транспорт;
+* доступные транспорты;
+* предупреждение о возможном offline до 30 с при переключении.
+
+Таблица:
 
 | Колонка | Источник |
 |---|---|
 | Name | `list.name` |
-| Kind | badge `builtin` / `script` |
-| Version | `info.manifest.version` (или `reported.apps[name].version`) |
-| State | badge `running` / `stopped` / `failed` / `missing` |
+| Kind | `list.kind`, всегда `builtin` |
+| Version | `list.version` |
+| State | `list.state` |
 | RAM | `list.ram` |
 | Refs | `list.refs` |
-| Actions | см. ниже |
+| Actions | Доступные lifecycle-операции |
 
-**Кнопки по типу:**
+Кнопки:
 
-| Тип | Start | Stop | Restart | Create | Destroy | Install/Update | Remove |
-|---|---|---|---|---|---|---|---|
-| builtin, stopped, не создан | — | — | — | да | — | — | — |
-| builtin, stopped, создан | да | — | — | — | да | — | — |
-| builtin, running | — | да* | да* | — | — | — | — |
-| script, stopped | да | — | — | — | — | да | да |
-| script, running | — | да* | да* | — | — | — | — |
-| transport (активный) | — | **нет** | **нет** | — | — | — | — |
+* `Create` — для `missing`;
+* `Start` — для `stopped`;
+* `Stop` и `Restart` — для `running`, кроме транспортов;
+* `Destroy` — для остановленного экземпляра;
+* `Switch transport` — для неактивного `mqtt` или `coap`;
+* `Stop` отключена при `refs > 0`.
 
-`*` — отключено при `refs > 0` (подсказка: «Used by N running applet(s)»).
+UI не показывает редактор исходного кода, выбор языка, установку по URL или поля подписи.
 
-### 10.3. Drawer деталей
-* Вызов `info` по клику.
-* Поля `title`, `version`, `description`, `exports`, `deps` (кликабельные бейджи).
-* Форма по `properties`: `boolean` → Switch, `enum` → Select, `number` → NumberInput (с `min`/`max`), `string` → TextInput. Значения из `config ?? default`.
-* Кнопка **Save** → `config-set`.
+### 10.2. Детали
 
-### 10.3a. Редактор скрипта (вебморда)
-Полный контракт: [iot-platform-script-editor-spec.md](./iot-platform-script-editor-spec.md).  
-Кратко: `"script"` + `lang:lua|wasm` → Edit; Open=`source-get`; Save=`source-begin|chunk|commit` (§5.10).
+По клику UI вызывает `applet/info` и показывает:
+
+* имя, builtin kind, версию и состояние;
+* RAM и refs;
+* поля манифеста, которые реально вернула прошивка;
+* форму config только при непустом `manifest.properties`.
+
+### 10.3. Console
+
+Console доступна при feature `cmd`.
+
+* UI отправляет одну команду через RPC `cmd`.
+* Подсказки содержат только команды, разрешённые §7.
+* UI не предлагает `REBOOT`, `PUT`, `D`, `END`, `ABORT`.
+* Для перезагрузки используется отдельное действие `reboot`.
+* Для файловой передачи используется отдельный workflow `applet/install-*` с прогрессом `seq / total`.
 
 ### 10.4. Offline
-* Read-only: показываются последние `reported.apps` с пометкой «last seen …».
-* Все действия (`start`, `install`, `transport.set`) недоступны.
 
-### 10.5. Вне v1
-* Консоль (`cmd`).
-* Логи апплета (только через общий `v1/l`).
+В offline-режиме UI показывает последние `reported.apps` и `reported.transport` read-only. Все RPC-действия недоступны.
 
 ---
 
 ## 11. Приёмка
 
-1. Устройство с CoAP: `reported.features` содержит `applets`, вкладка видна.
-2. `list` / `info` / `status` возвращают данные за < 2 с.
-3. `create`/`destroy` builtin. Повторный `create` → `409`.
-4. `install` script-апплета: успешная установка, `422` при неверной подписи и при неверном `sha256`, старый артефакт не тронут при сбое.
-5. `start`/`stop`/`restart` script-апплета. `stop` при `refs > 0` → `409`.
-6. `transport.set` mqtt ↔ coap. Presence обновляется за < 3.5 мин после переключения на CoAP.
-7. Heartbeat: пропуск 3 подряд → `offline`.
-8. Блочная передача: RPC с payload > 1 КБ проходит.
-9. Ротация токена: старая PSK-сессия отклоняется.
+1. Устройство публикует только применимые features из набора `applets`, `transport-mqtt`, `transport-coap`, `uart`, `cmd`.
+2. Устаревшие атрибуты загружаемых апплетов, языков и подписей отсутствуют.
+3. `applet/list`, `status`, `info` возвращают согласованные состояния builtin-апплетов.
+4. `create`, `destroy`, `start`, `stop`, `restart` соблюдают ограничения состояния и refs.
+5. `transport.set` переключает MQTT и CoAP; активен только один транспорт.
+6. После переключения на CoAP устройство восстанавливает Observe-подписки.
+7. Три пропущенных heartbeat переводят CoAP-устройство в offline.
+8. RPC работает поверх MQTT и CoAP с одинаковым конвертом.
+9. UART и `cmd` возвращают одинаковый результат для разрешённых не потоковых команд.
+10. `cmd` отклоняет `REBOOT`, `PUT`, `D`, `END`, `ABORT`.
+11. `cmd` и `install-*` возвращают `503`, если `rpc` не запущен.
+12. `install-*` передаёт файл чанками до 192 байт и проверяет CRC-32 чанков и файла.
+13. `install-*` не создаёт исполняемый апплет и не меняет lifecycle builtin-апплетов.
+14. `!LS flash` и `!RM flash` работают только с SPIFFS `/storage`.
+15. Раздел `storage` не помечен как flash-encrypted.
+16. Ротация device token отклоняет старую DTLS-PSK-сессию.
 
 ---
 
-## 12. Открытые вопросы для команды платформы
+## 12. Открытые вопросы платформы
 
-1. **DTLS-PSK сервер.** Какая реализация (например, `pion/dtls` в Go)? Поддерживается ли PSK с DTLS 1.2 и CoAP-шлюз в текущей архитектуре?
-2. **Observe.** Поддерживает ли платформа Observe (RFC 7641) и хранит ли очередь нотификаций для offline-устройств? Сколько времени?
-3. **Один активный транспорт.** Самоисключение решено (§4.6). Остаётся политика при гонке двух сессий одновременно. Рекомендация: закрыть старую, новую принять.
-4. **Артефакт-хранилище.** Где хранятся `.lua` и манифесты (S3-совместимое, локальная файловая система)? Нужен ли CDN?
-5. **Ключи подписи.** Один глобальный ключ или ключ на аккаунт? Кто управляет `kid`?
-6. **Лимиты.** Подтвердить 64 КБ на артефакт и 2 КБ на config.
-7. **Offline-presence.** 3 пропущенных heartbeat — приемлемо? Или нужен быстрый путь через `reboot`/`disconnect` сигнал от устройства?
+1. Какая серверная реализация DTLS 1.2 PSK и CoAP Observe используется в production?
+2. Хранит ли платформа очередь Observe-нотификаций для временно offline-устройства и каков TTL?
+3. Нужны ли ограничения разрешённых путей `install-begin.path` на стороне устройства и платформы?
+4. Нужна ли будущая атомарная запись через временный файл и rename для замены пользовательских данных?
+5. Достаточны ли три heartbeat и примерно 180 с до статуса offline?
 
 ---
 
 ## 13. Ссылки
 
-* Базовый протокол: `docs/iot-platform-mqtt-spec.md` (этот репозиторий).
+* Базовый MQTT-протокол: `docs/iot-platform-mqtt-spec.md`.
 * OTA прошивки: `docs/ota.md`.
-* Аналогичный ТЗ по STM32: `D:\Projects\cpp\stm32\hello-stm32f4\docs\iot-platform-applets-spec.md`. Используется только как источник идей по UI и RPC.
+* Архитектура проекта: `docs/architecture.md`.
+* Обзор апплетов и консоли: `README.md`, разделы Applets и Storage & partitions.

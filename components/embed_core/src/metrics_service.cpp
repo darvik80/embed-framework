@@ -11,7 +11,7 @@
 
 #if CONFIG_EMBED_METRICS_ENABLE_STORAGE
 #include "esp_partition.h"
-#include "esp_vfs_fat.h"
+#include "esp_spiffs.h"
 #endif
 
 #include <sys/time.h>
@@ -183,20 +183,16 @@ void MetricsService::collectMemoryInfo(MetricsCollected& msg) {
 
 void MetricsService::collectStorageInfo(MetricsCollected& msg) {
 #if CONFIG_EMBED_METRICS_ENABLE_STORAGE
-    uint64_t total = 0;
-    uint64_t freeBytes = 0;
-    if (esp_vfs_fat_info("/storage", &total, &freeBytes) == ESP_OK) {
+    size_t total = 0;
+    size_t used = 0;
+    if (esp_spiffs_info("storage", &total, &used) == ESP_OK) {
         msg.storageTotalBytes = total;
-        msg.storageUsedBytes = total >= freeBytes ? total - freeBytes : 0;
+        msg.storageUsedBytes = used;
         return;
     }
 
     const esp_partition_t* partition = esp_partition_find_first(
-        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, "storage");
-    if (partition == nullptr) {
-        partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
-                                             ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "storage");
-    }
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "storage");
     if (partition == nullptr) {
         return;
     }

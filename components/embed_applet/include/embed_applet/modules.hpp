@@ -4,8 +4,7 @@
 
 /// Compile-time applet / transport module flags (menuconfig → Embed Applets).
 /// Disabled modules must not register factories, appear in reported.features /
-/// apps / transport.available / script.langs, or be selectable via transport.set.
-/// Script engines: feature "script" + "lang:lua" / "lang:wasm".
+/// apps / transport.available, or be selectable via transport.set.
 
 #if defined(CONFIG_EMBED_APPLET_MQTT) && CONFIG_EMBED_APPLET_MQTT
 #define EMBED_APPLET_HAS_MQTT 1
@@ -31,16 +30,16 @@
 #define EMBED_APPLET_HAS_OTA 0
 #endif
 
-#if defined(CONFIG_EMBED_APPLET_LUA) && CONFIG_EMBED_APPLET_LUA
-#define EMBED_APPLET_HAS_LUA 1
+#if defined(CONFIG_EMBED_APPLET_UART) && CONFIG_EMBED_APPLET_UART
+#define EMBED_APPLET_HAS_UART 1
 #else
-#define EMBED_APPLET_HAS_LUA 0
+#define EMBED_APPLET_HAS_UART 0
 #endif
 
-#if defined(CONFIG_EMBED_APPLET_WASM) && CONFIG_EMBED_APPLET_WASM
-#define EMBED_APPLET_HAS_WASM 1
+#if defined(CONFIG_EMBED_APPLET_RPC) && CONFIG_EMBED_APPLET_RPC
+#define EMBED_APPLET_HAS_RPC 1
 #else
-#define EMBED_APPLET_HAS_WASM 0
+#define EMBED_APPLET_HAS_RPC 0
 #endif
 
 #if defined(CONFIG_EMBED_LED_STRIP) && CONFIG_EMBED_LED_STRIP

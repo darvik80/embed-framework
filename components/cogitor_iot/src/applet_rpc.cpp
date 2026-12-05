@@ -1,17 +1,15 @@
 #include "cogitor_iot/applet_rpc.hpp"
 #include "cogitor_iot/attributes.hpp"
 #include "cogitor_iot/cogitor_iot_service.hpp"
-#include "cogitor_iot/telemetry.hpp"
 
-#include "embed/registry.hpp"
 #include "embed_applet/embed_applet.hpp"
 #include "embed_applet/modules.hpp"
-#include "embed_applet/script_bridge.hpp"
-#include "embed_applet/script_host.hpp"
 
 #include "cJSON.h"
 #include "esp_log.h"
 
+#include <cstdio>
+#include <cstring>
 #include <string>
 
 namespace cogitor::iot {
@@ -23,6 +21,32 @@ namespace {
 void respond(IotService& iot, std::string_view id, const embed::applet::OpResult& r)
 {
     iot.respondRpc(id, r.code, r.message, r.dataJson);
+}
+
+bool rpcConsoleRunning()
+{
+    auto* a = embed::applet::Runtime::instance().find("rpc");
+    return a && a->state() == embed::applet::State::Running;
+}
+
+void onCmd(IotService& iot, std::string_view id, const RpcParams& p, void*)
+{
+    if (!rpcConsoleRunning()) {
+        iot.respondRpc(id, 503, "rpc applet is not running");
+        return;
+    }
+    const std::string line = p.getString("line", "");
+    char out[embed::applet::Console::kReplyCap];
+    if (embed::applet::RpcApplet::exec(line.c_str(), out, sizeof(out)) != 0) {
+        iot.respondRpc(id, 400, "bad line");
+        return;
+    }
+    cJSON* data = cJSON_CreateObject();
+    cJSON_AddStringToObject(data, "reply", out);
+    char* printed = cJSON_PrintUnformatted(data);
+    cJSON_Delete(data);
+    iot.respondRpc(id, 0, "ok", printed ? printed : "{}");
+    free(printed);
 }
 
 void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
@@ -45,17 +69,15 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
             return;
         }
         embed::applet::Applet* a = rt.find(name);
-        const embed::applet::Factory* f = nullptr;
-        // Factories are private; list missing via status. For info on missing:
         if (!a) {
-            // Synthesize missing builtin info if factory exists by probing create list JSON.
             const std::string list = rt.listJson();
             cJSON* root = cJSON_Parse(list.c_str());
             bool found = false;
             if (root) {
                 cJSON* arr = cJSON_GetObjectItem(root, "applets");
                 cJSON* it = nullptr;
-                cJSON_ArrayForEach(it, arr) {
+                cJSON_ArrayForEach(it, arr)
+                {
                     cJSON* n = cJSON_GetObjectItem(it, "name");
                     if (cJSON_IsString(n) && name == n->valuestring) {
                         cJSON* data = cJSON_CreateObject();
@@ -83,7 +105,6 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
             if (!found) {
                 respond(iot, id, {404, "not installed", {}});
             }
-            (void)f;
             return;
         }
         cJSON* data = cJSON_CreateObject();
@@ -135,76 +156,49 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
         respond(iot, id, rt.setTransport(p.getString("transport", "")));
         return;
     }
-#if EMBED_APPLET_HAS_LUA || EMBED_APPLET_HAS_WASM
-    if (action == "install") {
-        embed::script::InstallRequest req;
-        req.name = p.getString("name", "");
-        req.url = p.getString("url", "");
-        req.sha256Hex = p.getString("sha256", "");
-        req.size = static_cast<size_t>(p.getInt("size", 0));
-        req.signatureB64 = p.getString("signature", "");
-        req.kid = p.getString("kid", "");
-        req.manifestUrl = p.getString("manifestUrl", "");
-        req.manifestSha256Hex = p.getString("manifestSha256", "");
-        req.manifestSignatureB64 = p.getString("manifestSignature", "");
-        req.lang = p.getString("lang", "");
-        respond(iot, id, embed::script::startInstall(req));
-        return;
-    }
-    if (action == "install-status") {
-        respond(iot, id, embed::script::installStatus(p.getString("job", "")));
-        return;
-    }
-    if (action == "install-abort") {
-        respond(iot, id, embed::script::installAbort(p.getString("job", "")));
-        return;
-    }
-    if (action == "remove") {
-        respond(iot, id, embed::script::removeScript(p.getString("name", "")));
-        return;
-    }
-    if (action == "source-get") {
-        respond(iot, id,
-                embed::script::sourceGet(p.getString("name", ""),
-                                         static_cast<size_t>(p.getInt("offset", 0)),
-                                         static_cast<size_t>(p.getInt("max", 0))));
-        return;
-    }
-    if (action == "source-begin") {
-        respond(iot, id,
-                embed::script::sourceBegin(p.getString("name", ""), p.getString("lang", ""),
-                                           static_cast<size_t>(p.getInt("size", 0)),
-                                           p.getString("sha256", "")));
-        return;
-    }
-    if (action == "source-chunk") {
-        respond(iot, id,
-                embed::script::sourceChunk(p.getString("name", ""),
-                                           static_cast<size_t>(p.getInt("offset", 0)),
-                                           p.getString("data", "")));
-        return;
-    }
-    if (action == "source-commit") {
-        std::string manifest;
-        (void)p.getJson("manifest", manifest);
-        if (manifest.empty()) {
-            manifest = p.getString("manifest", "");
+
+    // File transfer — same !PUT/!D/!END/!ABORT lines as uart (rpc applet must run).
+    if (action == "install-begin" || action == "install-chunk" || action == "install-end" ||
+        action == "install-abort") {
+        if (!rpcConsoleRunning()) {
+            respond(iot, id, {503, "rpc applet is not running", {}});
+            return;
         }
-        respond(iot, id, embed::script::sourceCommit(p.getString("name", ""), manifest));
+        char line[embed::applet::Console::kLineCap];
+        if (action == "install-begin") {
+            const std::string name = p.getString("name", "");
+            const int size = p.getInt("size", 0);
+            const std::string crc = p.getString("crc32", "");
+            const std::string path = p.getString("path", "");
+            char rel[64];
+            if (!path.empty()) {
+                std::snprintf(rel, sizeof(rel), "%s", path.c_str());
+            } else {
+                std::snprintf(rel, sizeof(rel), "apps/%s.bin", name.c_str());
+            }
+            std::snprintf(line, sizeof(line), "PUT flash %s %d %s", rel, size, crc.c_str());
+        } else if (action == "install-chunk") {
+            std::snprintf(line, sizeof(line), "D %d %s %s", p.getInt("seq", 0),
+                          p.getString("crc32", "").c_str(), p.getString("data", "").c_str());
+        } else if (action == "install-end") {
+            std::snprintf(line, sizeof(line), "END");
+        } else {
+            std::snprintf(line, sizeof(line), "ABORT");
+        }
+        char out[embed::applet::Console::kReplyCap];
+        if (embed::applet::RpcApplet::transfer(line, out, sizeof(out)) != 0) {
+            respond(iot, id, {400, "bad transfer line", {}});
+            return;
+        }
+        cJSON* data = cJSON_CreateObject();
+        cJSON_AddStringToObject(data, "reply", out);
+        char* printed = cJSON_PrintUnformatted(data);
+        cJSON_Delete(data);
+        respond(iot, id, {0, "ok", printed ? printed : "{}"});
+        free(printed);
         return;
     }
-    if (action == "source-abort") {
-        respond(iot, id, embed::script::sourceAbort(p.getString("name", "")));
-        return;
-    }
-#else
-    if (action == "install" || action == "install-status" || action == "install-abort" ||
-        action == "remove" || action == "source-get" || action == "source-begin" ||
-        action == "source-chunk" || action == "source-commit" || action == "source-abort") {
-        respond(iot, id, {404, "scripts not built", {}});
-        return;
-    }
-#endif
+
     if (action == "config-get") {
         const std::string name = p.getString("name", "");
         embed::applet::Applet* a = rt.find(name);
@@ -213,11 +207,7 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
             return;
         }
         const std::string cfg = a->configJson();
-        if (cfg.empty()) {
-            respond(iot, id, {0, "ok", "{}"});
-            return;
-        }
-        respond(iot, id, {0, "ok", cfg});
+        respond(iot, id, {0, "ok", cfg.empty() ? "{}" : cfg});
         return;
     }
     if (action == "config-set") {
@@ -232,18 +222,13 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
             respond(iot, id, {400, "bad value", {}});
             return;
         }
-        // If platform sends object, rpc params store may stringify poorly; try raw.
         const esp_err_t err = a->setConfig(cfg);
         if (err == ESP_ERR_NOT_SUPPORTED) {
             respond(iot, id, {400, "unknown property", {}});
             return;
         }
-        if (err == ESP_ERR_INVALID_SIZE) {
-            respond(iot, id, {400, "bad value", {}});
-            return;
-        }
         if (err != ESP_OK) {
-            respond(iot, id, {500, "storage write failed", {}});
+            respond(iot, id, {500, "config write failed", {}});
             return;
         }
         respond(iot, id, {0, "ok", {}});
@@ -261,24 +246,6 @@ void onReport(void* ctx)
     }
 }
 
-#if EMBED_APPLET_HAS_LUA || EMBED_APPLET_HAS_WASM
-void onScriptRpc(IotService& iot, std::string_view requestId, const RpcParams& params, void* ctx)
-{
-    const char* method = static_cast<const char*>(ctx);
-    int code = 500;
-    std::string message = "script error";
-    std::string data;
-    const std::string paramsJson = params.dump();
-    std::string id(requestId);
-    if (!embed::script::ScriptBridge::instance().dispatchRpc(method, id.c_str(), paramsJson.c_str(),
-                                                             code, message, data)) {
-        iot.respondRpc(requestId, 404, "unknown method");
-        return;
-    }
-    iot.respondRpc(requestId, code, message, data);
-}
-#endif
-
 } // namespace
 
 void publishAppletReported(IotService& iot)
@@ -288,10 +255,6 @@ void publishAppletReported(IotService& iot)
     attrs.addRawJson("features", rt.featuresReportedJson())
         .addRawJson("apps", rt.appsReportedJson())
         .addRawJson("transport", rt.transportReportedJson());
-    const std::string script = rt.scriptReportedJson();
-    if (script != "{}") {
-        attrs.addRawJson("script", script);
-    }
     const int msgId = iot.publishAttributes(attrs, 1);
     ESP_LOGI(TAG, "reported apps/features msg_id=%d transport=%s", msgId, rt.activeTransport());
 }
@@ -302,84 +265,18 @@ void registerAppletRpc(IotService& iot)
         rpcStr("action"),
         rpcStr("name", false, ""),
         rpcStr("transport", false, ""),
-        rpcStr("url", false, ""),
-        rpcStr("sha256", false, ""),
+        rpcStr("path", false, ""),
+        rpcStr("crc32", false, ""),
         rpcInt("size", false, 0),
-        rpcStr("signature", false, ""),
-        rpcStr("kid", false, ""),
-        rpcStr("manifestUrl", false, ""),
-        rpcStr("manifestSha256", false, ""),
-        rpcStr("manifestSignature", false, ""),
-        rpcStr("job", false, ""),
-        rpcStr("config", false, ""),
-        rpcStr("lang", false, ""),
-        rpcInt("offset", false, 0),
-        rpcInt("max", false, 0),
+        rpcInt("seq", false, 0),
         rpcStr("data", false, ""),
-        rpcStr("content", false, ""),
-        rpcStr("encoding", false, ""),
-        rpcStr("manifest", false, ""),
+        rpcStr("config", false, ""),
     };
-    iot.rpc().add("applet", kParams, onApplet, nullptr, "Applet lifecycle / install / transport");
+    iot.rpc().add("applet", kParams, onApplet, nullptr, "Applet lifecycle / transport / file transfer");
 
-#if EMBED_APPLET_HAS_LUA || EMBED_APPLET_HAS_WASM
-    embed::script::HostHooks hooks;
-    hooks.ctx = &iot;
-    hooks.log = [](int level, const char* msg) {
-        if (level <= 2) {
-            ESP_LOGE("Script", "%s", msg ? msg : "");
-        } else if (level == 3) {
-            ESP_LOGW("Script", "%s", msg ? msg : "");
-        } else {
-            ESP_LOGI("Script", "%s", msg ? msg : "");
-        }
-    };
-    hooks.publishTelemetry = [](const char* key, double value) {
-        auto* iotSvc = embed::ServiceRegistry::instance().getService<IotService>();
-        if (!iotSvc) {
-            return;
-        }
-        TelemetryBuilder b;
-        b.add(key, value);
-        iotSvc->publishTelemetry(b, 0);
-    };
-    hooks.publishTelemetryStr = [](const char* key, const char* value) {
-        auto* iotSvc = embed::ServiceRegistry::instance().getService<IotService>();
-        if (!iotSvc) {
-            return;
-        }
-        TelemetryBuilder b;
-        b.add(key, value);
-        iotSvc->publishTelemetry(b, 0);
-    };
-    hooks.reportAttr = [](const char* key, const char* jsonValue) {
-        auto* iotSvc = embed::ServiceRegistry::instance().getService<IotService>();
-        if (!iotSvc) {
-            return;
-        }
-        AttributeBuilder attrs;
-        attrs.addRawJson(key, jsonValue ? jsonValue : "null");
-        iotSvc->publishAttributes(attrs, 1);
-    };
-    hooks.registerRpcMethod = [](const char* method, const char* description) -> bool {
-        auto* iotSvc = embed::ServiceRegistry::instance().getService<IotService>();
-        if (!iotSvc || !method) {
-            return false;
-        }
-        const char* stable = embed::script::ScriptBridge::instance().rpcMethodCStr(method);
-        if (!stable) {
-            return false;
-        }
-        return iotSvc->rpc().add(stable, onScriptRpc, const_cast<char*>(stable),
-                                 description ? description : "script RPC");
-    };
-    hooks.unregisterRpcMethod = [](const char* method) {
-        auto* iotSvc = embed::ServiceRegistry::instance().getService<IotService>();
-        if (iotSvc && method) {
-            iotSvc->rpc().remove(method);
-        }
-    };
-    embed::script::setHostHooks(hooks);
+#if EMBED_APPLET_HAS_RPC
+    static constexpr RpcParamDef kCmd[] = {rpcStr("line")};
+    iot.rpc().add("cmd", kCmd, onCmd, nullptr, "Operator console (same commands as uart)");
 #endif
 
     auto& rt = embed::applet::Runtime::instance();
@@ -389,7 +286,7 @@ void registerAppletRpc(IotService& iot)
             return static_cast<IotService*>(ctx)->switchTransport(name);
         },
         &iot);
-    ESP_LOGI(TAG, "RPC applet registered");
+    ESP_LOGI(TAG, "RPC applet / cmd registered");
 }
 
 } // namespace cogitor::iot

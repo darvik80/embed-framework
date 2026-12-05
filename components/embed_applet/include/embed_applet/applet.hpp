@@ -12,18 +12,17 @@ namespace embed::applet {
 
 inline constexpr uint8_t kAbiVersion = 1;
 inline constexpr size_t kMaxNameLen = 15;
-inline constexpr size_t kMaxScriptBytes = 64 * 1024;
 inline constexpr size_t kMaxConfigBytes = 2 * 1024;
 inline constexpr char kStorageBase[] = "/storage";
 inline constexpr char kAppsDir[] = "/storage/apps";
 
-enum class Kind : uint8_t { Builtin = 0, Script = 1 };
+enum class Kind : uint8_t { Builtin = 0 };
 enum class State : uint8_t { Missing = 0, Stopped = 1, Running = 2, Failed = 3 };
 enum class Role : uint8_t { Normal = 0, Transport = 1 };
 
-[[nodiscard]] inline const char* kindName(Kind k)
+[[nodiscard]] inline const char* kindName(Kind)
 {
-    return k == Kind::Script ? "script" : "builtin";
+    return "builtin";
 }
 
 [[nodiscard]] inline const char* stateName(State s)
@@ -39,7 +38,7 @@ enum class Role : uint8_t { Normal = 0, Transport = 1 };
 
 [[nodiscard]] bool isValidName(std::string_view name);
 
-/// Runtime instance of a builtin or script applet.
+/// Runtime instance of a builtin applet.
 class Applet {
 public:
     virtual ~Applet() = default;

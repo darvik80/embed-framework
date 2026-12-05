@@ -33,7 +33,6 @@ set(COGITOR_REQUIRES
     cjson
 )
 
-# Prefer CONFIG_FOO (set to y); also accept 1 from some generators.
 if(CONFIG_EMBED_APPLET_MQTT)
     list(APPEND COGITOR_SRCS "src/mqtt_transport.cpp")
 endif()
@@ -51,14 +50,6 @@ if(CONFIG_EMBED_APPLET_OTA)
     list(APPEND COGITOR_SRCS "src/ota_service.cpp")
 endif()
 
-if(CONFIG_EMBED_APPLET_LUA)
-    list(APPEND COGITOR_REQUIRES embed_lua)
-endif()
-
-if(CONFIG_EMBED_APPLET_WASM)
-    list(APPEND COGITOR_REQUIRES embed_wasm)
-endif()
-
 idf_component_register(
     SRCS ${COGITOR_SRCS}
     INCLUDE_DIRS "include"
@@ -69,19 +60,6 @@ idf_component_register(
 target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_20)
 target_compile_options(${COMPONENT_LIB} PRIVATE -fno-exceptions)
 
-# Late link when Kconfig was not visible on the first CMake pass of a new symbol.
-if(CONFIG_EMBED_APPLET_LUA)
-    idf_component_get_property(lua_lib embed_lua COMPONENT_LIB)
-    if(lua_lib)
-        target_link_libraries(${COMPONENT_LIB} PUBLIC ${lua_lib})
-    endif()
-endif()
-if(CONFIG_EMBED_APPLET_WASM)
-    idf_component_get_property(wasm_lib embed_wasm COMPONENT_LIB)
-    if(wasm_lib)
-        target_link_libraries(${COMPONENT_LIB} PUBLIC ${wasm_lib})
-    endif()
-endif()
 if(CONFIG_EMBED_APPLET_COAP)
     idf_component_get_property(coap_lib embed_coap COMPONENT_LIB)
     if(coap_lib)

@@ -29,29 +29,32 @@ menu "Embed Applets"
             OTA applet + Cogitor OtaService. Disable on devices that never
             receive firmware updates over the cloud path.
 
-    config EMBED_APPLET_LUA
-        bool "Lua script applets (embed_lua + lua54)"
+    config EMBED_APPLET_UART
+        bool "Builtin applet: UART console"
         default y
         help
-            Link embed_lua / third_party/lua54, register the lua engine applet,
-            report scripts-lua, and expose install/remove/config RPC. When
-            disabled, Lua is absent from features/apps/list and not linked.
+            Operator console over UART (!PING, !APPS, !START, !PUT, …).
+            Same command set as the rpc applet.
 
-    config EMBED_APPLET_WASM
-        bool "WASM script applets (embed_wasm + Wasm3)"
+    config EMBED_APPLET_UART_PORT
+        int "UART port for console applet"
+        depends on EMBED_APPLET_UART
+        range 0 2
+        default 0
+        help
+            UART_NUM for the uart applet. If the IDF console already owns this
+            port, the applet reuses the installed driver.
+
+    config EMBED_APPLET_UART_BAUD
+        int "UART baud rate"
+        depends on EMBED_APPLET_UART
+        default 115200
+
+    config EMBED_APPLET_RPC
+        bool "Builtin applet: RPC console"
         default y
         help
-            Link embed_wasm / third_party/wasm3, register the wasm engine
-            applet, report scripts-wasm, and allow install of main.wasm.
-            Disable to cut flash (~100 KB) and hide wasm from features/list.
-
-    config EMBED_APPLET_REQUIRE_SIGNATURE
-        bool "Require ECDSA signature on script install"
-        depends on EMBED_APPLET_LUA || EMBED_APPLET_WASM
-        default n
-        help
-            When enabled, install verifies ECDSA P-256 signatures by kid.
-            Keep disabled on early 1.2.0 builds until platform keys are provisioned.
-            SHA-256 of the artifact is always verified.
+            Exposes Cogitor RPC method `cmd` with the uart command set (filtered:
+            no !REBOOT / streaming on cmd; file transfer via applet install-*).
 
 endmenu

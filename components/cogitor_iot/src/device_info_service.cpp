@@ -1,7 +1,6 @@
 #include "cogitor_iot/device_info_service.hpp"
 
 #include "embed_applet/runtime.hpp"
-#include "embed_applet/script_bridge.hpp"
 #include "embed/registry.hpp"
 #include "esp_app_desc.h"
 #include "esp_chip_info.h"
@@ -100,10 +99,6 @@ void DeviceInfo::publishReported(IotService* iot)
     attrs.addRawJson("features", art.featuresReportedJson())
         .addRawJson("apps", art.appsReportedJson())
         .addRawJson("transport", art.transportReportedJson());
-    const std::string script = art.scriptReportedJson();
-    if (script != "{}") {
-        attrs.addRawJson("script", script);
-    }
 
     const int msgId = iot->publishAttributes(attrs, 1);
     ESP_LOGI(TAG, "reported attrs msg_id=%d version=%s model=%s app=%s",
@@ -133,7 +128,6 @@ void DeviceInfo::onAttrUpdate(const AttributeUpdate& upd, void* /*ctx*/)
     auto parsed = parseAttributeUpdate(
         std::string_view(upd.payload.c_str(), upd.payload.size()));
     ESP_LOGI(TAG, "desired update: %s", parsed.desiredJson.c_str());
-    embed::script::ScriptBridge::instance().dispatchDesired(parsed.desiredJson);
 }
 
 void DeviceInfo::onAttrResponse(const AttributeResponse& res, void* /*ctx*/)
@@ -144,9 +138,6 @@ void DeviceInfo::onAttrResponse(const AttributeResponse& res, void* /*ctx*/)
              res.requestId.c_str(),
              parsed.reportedJson.c_str(),
              parsed.desiredJson.c_str());
-    if (parsed.desiredJson != "{}" && !parsed.desiredJson.empty()) {
-        embed::script::ScriptBridge::instance().dispatchDesired(parsed.desiredJson);
-    }
 }
 
 } // namespace cogitor::iot
