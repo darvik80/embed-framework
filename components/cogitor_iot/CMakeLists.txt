@@ -16,6 +16,7 @@ set(COGITOR_SRCS
     "src/log_service.cpp"
     "src/device_info_service.cpp"
     "src/applet_rpc.cpp"
+    "src/iot_applet.cpp"
 )
 
 set(COGITOR_REQUIRES

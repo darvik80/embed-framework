@@ -98,7 +98,9 @@ void DeviceInfo::publishReported(IotService* iot)
     auto& art = embed::applet::Runtime::instance();
     attrs.addRawJson("features", art.featuresReportedJson())
         .addRawJson("apps", art.appsReportedJson())
-        .addRawJson("transport", art.transportReportedJson());
+        .addRawJson("transport", art.transportReportedJson())
+        // Clear stale script/editor attrs from older firmwares.
+        .addRawJson("script", "null");
 
     const int msgId = iot->publishAttributes(attrs, 1);
     ESP_LOGI(TAG, "reported attrs msg_id=%d version=%s model=%s app=%s",

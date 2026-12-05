@@ -61,10 +61,20 @@ int64_t NtpService::nowMs() const
     return epochMs() + offsetMs_;
 }
 
+void NtpService::setEnabled(bool on)
+{
+    enabled_ = on;
+    if (!on && resyncTimer_) {
+        esp_timer_stop(resyncTimer_);
+    } else if (on && iot_ && iot_->isConnected()) {
+        sendRequest();
+    }
+}
+
 void NtpService::onConnected(const IotConnected&, void* ctx)
 {
     auto* self = static_cast<NtpService*>(ctx);
-    if (!self->iot_) return;
+    if (!self->iot_ || !self->enabled_) return;
     self->sendRequest();
 }
 
@@ -102,7 +112,7 @@ void NtpService::onNtpResponse(const NtpResponse& res, void* ctx)
 void NtpService::resyncCallback(void* arg)
 {
     auto* self = static_cast<NtpService*>(arg);
-    if (self->iot_) {
+    if (self->iot_ && self->enabled_) {
         ESP_LOGD(TAG, "Periodic NTP resync");
         self->sendRequest();
     }
@@ -110,7 +120,7 @@ void NtpService::resyncCallback(void* arg)
 
 void NtpService::sendRequest()
 {
-    if (!iot_) return;
+    if (!iot_ || !enabled_) return;
     const int64_t sendTime = epochMs();
     const int msgId = iot_->requestNtp(pendingRequestId_, sendTime, 1);
     if (msgId < 0) {

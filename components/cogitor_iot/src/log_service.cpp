@@ -133,8 +133,9 @@ int LogService::logVprintf(const char* fmt, va_list ap)
         va_end(apCopy);
     }
 
-    // Capture for MQTT forwarding.
-    if (g_logService && !g_logService->publishing_ && g_logService->iot_) {
+    // Capture for cloud upload (optional).
+    if (g_logService && g_logService->uploadEnabled_ && !g_logService->publishing_ &&
+        g_logService->iot_) {
         int level = 2;
         const char* tag = "";
         char msg[384];

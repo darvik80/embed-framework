@@ -24,7 +24,7 @@ struct OpResult {
 /// Central applet registry: factories, instances, autostart, transport switch.
 class Runtime {
 public:
-    static constexpr size_t kMaxFactories = 8;
+    static constexpr size_t kMaxFactories = 12;
     static constexpr size_t kMaxInstances = 16;
 
     using ReportFn = void (*)(void* ctx);

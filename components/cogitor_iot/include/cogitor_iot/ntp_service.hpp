@@ -25,6 +25,10 @@ public:
     void start() override;
     void stop() override;
 
+    /// When false, no NTP request on connect / resync timer.
+    void setEnabled(bool on);
+    [[nodiscard]] bool enabled() const { return enabled_; }
+
     /// True after first successful sync.
     [[nodiscard]] bool synced() const { return synced_; }
 
@@ -40,6 +44,7 @@ private:
     std::string pendingRequestId_;
     int64_t offsetMs_ = 0;
     bool synced_ = false;
+    bool enabled_ = true;
 
     embed::Slot<IotConnected> connectedSlot_{onConnected, this};
     embed::Slot<NtpResponse> ntpResponseSlot_{onNtpResponse, this};

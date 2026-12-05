@@ -5,6 +5,7 @@ set(MAIN_REQUIRES
     cogitor_iot
     embed_applet
     esp_driver_gpio
+    esp_driver_uart
     esp_timer
     log
     freertos

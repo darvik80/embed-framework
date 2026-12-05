@@ -11,7 +11,7 @@
 Платформа должна:
 
 * обнаруживать поддержку апплетов и доступных транспортов через reported-атрибуты;
-* показывать встроенные апплеты `metrics`, `ota`, `led`, `mqtt`, `coap`, `uart`, `rpc`;
+* показывать встроенные апплеты `iot`, `ota`, `led`, `mqtt`, `coap`, `uart`, `rpc`;
 * управлять созданием экземпляров и их жизненным циклом через RPC `applet`;
 * переключать единственный активный IoT-транспорт между MQTT и CoAP;
 * предоставлять операторскую консоль через UART и фильтрованный RPC `cmd`;
@@ -35,7 +35,7 @@
 
 | Имя | Роль | Назначение |
 |---|---|---|
-| `metrics` | обычный | Сбор и публикация метрик устройства |
+| `iot` | обычный | Облачный клиент: NTP, logs, metrics (enable/period); конфиг через `config-get`/`config-set` |
 | `ota` | обычный | OTA-обновление прошивки |
 | `led` | обычный | Управление светодиодом |
 | `mqtt` | transport | IoT-транспорт MQTT |
@@ -78,9 +78,9 @@
     "available": ["mqtt", "coap"]
   },
   "apps": {
+    "iot": "running",
     "coap": "running",
     "mqtt": "stopped",
-    "metrics": "running",
     "ota": "running",
     "led": "running",
     "uart": "running",
@@ -244,7 +244,7 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 ```json
 {
   "apps": {
-    "metrics": "running",
+    "iot": "running",
     "ota": "running",
     "led": "stopped",
     "mqtt": "stopped",
@@ -300,9 +300,9 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 ### 5.5. `start`, `stop`, `restart`
 
 ```json
-{ "id": "6", "method": "applet", "params": { "action": "start", "name": "metrics" } }
-{ "id": "7", "method": "applet", "params": { "action": "stop", "name": "metrics" } }
-{ "id": "8", "method": "applet", "params": { "action": "restart", "name": "metrics" } }
+{ "id": "6", "method": "applet", "params": { "action": "start", "name": "led" } }
+{ "id": "7", "method": "applet", "params": { "action": "stop", "name": "led" } }
+{ "id": "8", "method": "applet", "params": { "action": "restart", "name": "led" } }
 ```
 
 * `start` запускает созданный экземпляр и добавляет обычный апплет в локальный автозапуск.
@@ -334,7 +334,7 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 ### 5.7. `config-get` и `config-set`
 
 ```json
-{ "id": "10", "method": "applet", "params": { "action": "config-get", "name": "metrics" } }
+{ "id": "10", "method": "applet", "params": { "action": "config-get", "name": "iot" } }
 ```
 
 Ответ `data` — объект конфигурации или `{}`, если сохранённой конфигурации нет.
@@ -345,8 +345,8 @@ Downlink использует Observe (RFC 7641). Устройство подп�
   "method": "applet",
   "params": {
     "action": "config-set",
-    "name": "metrics",
-    "config": { "periodS": 60 }
+    "name": "iot",
+    "config": { "metricsEnabled": true, "metricsPeriodS": 60 }
   }
 }
 ```
@@ -356,6 +356,28 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 * Неверное значение возвращает `400 bad value`.
 * Ошибка сохранения возвращает `500 config write failed`.
 * Платформа не должна показывать форму конфигурации, если `info.manifest.properties` отсутствует или пуст.
+
+Конфиг апплета `iot` (пример):
+
+```json
+{
+  "ntpEnabled": true,
+  "logsEnabled": true,
+  "logLevel": "info",
+  "metricsEnabled": true,
+  "metricsPeriodS": 10
+}
+```
+
+| Ключ | Тип | Смысл |
+|---|---|---|
+| `ntpEnabled` | boolean | Запрос NTP при connect и периодический resync |
+| `logsEnabled` | boolean | Upload логов на платформу (консоль UART не отключается) |
+| `logLevel` | enum | `error` \| `warn` \| `info` \| `debug` \| `verbose` — порог upload |
+| `metricsEnabled` | boolean | Сбор и publish системных метрик в telemetry |
+| `metricsPeriodS` | number | Период метрик, секунды (1…3600) |
+
+Отдельного апплета `metrics` нет — это часть `iot`. Остановка `iot` паузит NTP, logs upload и metrics; транспорт `mqtt`/`coap` и RPC остаются.
 
 ### 5.8. Передача файла: `install-*`
 
@@ -493,7 +515,7 @@ RPC `cmd` предоставляет фильтрованный доступ к 
   "code": 0,
   "message": "ok",
   "data": {
-    "reply": "!OK metrics=running,ota=running,coap=running,rpc=running\n"
+    "reply": "!OK iot=running,ota=running,coap=running,rpc=running\n"
   }
 }
 ```

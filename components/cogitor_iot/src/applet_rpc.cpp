@@ -254,7 +254,8 @@ void publishAppletReported(IotService& iot)
     AttributeBuilder attrs;
     attrs.addRawJson("features", rt.featuresReportedJson())
         .addRawJson("apps", rt.appsReportedJson())
-        .addRawJson("transport", rt.transportReportedJson());
+        .addRawJson("transport", rt.transportReportedJson())
+        .addRawJson("script", "null");
     const int msgId = iot.publishAttributes(attrs, 1);
     ESP_LOGI(TAG, "reported apps/features msg_id=%d transport=%s", msgId, rt.activeTransport());
 }

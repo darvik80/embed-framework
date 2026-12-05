@@ -26,6 +26,7 @@
 #include "esp_task_wdt.h"
 #include "hal/gpio_types.h"
 #include "driver/gpio.h"
+#include "driver/uart.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
@@ -41,6 +42,72 @@
 namespace {
 
 constexpr char TAG[] = "Main";
+
+/// SoftAP portal recovery over UART (PC stays on home Wi‑Fi). Send `!RESTORE\n`.
+bool tryPortalUartRestore(uint32_t waitMs)
+{
+    if (!cogitor::iot::deviceSettingsBackupPresent()) {
+        ESP_LOGW(TAG, "portal: no settings backup — SoftAP only");
+        return false;
+    }
+
+    constexpr uart_port_t kPort = UART_NUM_0;
+    const bool installed = uart_is_driver_installed(kPort);
+    if (!installed) {
+        if (uart_driver_install(kPort, 1024, 0, 0, nullptr, 0) != ESP_OK) {
+            return false;
+        }
+    }
+
+    ESP_LOGW(TAG, "portal: send !RESTORE via UART within %lums (backup present)",
+             static_cast<unsigned long>(waitMs));
+    const char* prompt = "!RESTORE to recover wifi/cogitor backup\r\n";
+    uart_write_bytes(kPort, prompt, std::strlen(prompt));
+
+    char line[32]{};
+    size_t len = 0;
+    const int64_t deadline = esp_timer_get_time() + static_cast<int64_t>(waitMs) * 1000;
+    bool ok = false;
+    while (esp_timer_get_time() < deadline) {
+        uint8_t ch = 0;
+        const int n = uart_read_bytes(kPort, &ch, 1, pdMS_TO_TICKS(50));
+        if (n <= 0) {
+            continue;
+        }
+        if (ch == '\r') {
+            continue;
+        }
+        if (ch == '\n') {
+            line[len] = '\0';
+            for (size_t i = 0; i < len; ++i) {
+                if (line[i] >= 'a' && line[i] <= 'z') {
+                    line[i] = static_cast<char>(line[i] - 'a' + 'A');
+                }
+            }
+            const char* cmd = (line[0] == '!') ? line + 1 : line;
+            if (std::strcmp(cmd, "RESTORE") == 0) {
+                ok = (cogitor::iot::restoreDeviceSettingsBackup() == ESP_OK);
+                break;
+            }
+            len = 0;
+            continue;
+        }
+        if (len + 1 < sizeof(line)) {
+            line[len++] = static_cast<char>(ch);
+        } else {
+            len = 0;
+        }
+    }
+
+    if (!installed && uart_is_driver_installed(kPort)) {
+        uart_driver_delete(kPort);
+    }
+    if (ok) {
+        ESP_LOGW(TAG, "backup restored — rebooting");
+        esp_restart();
+    }
+    return false;
+}
 
 } // namespace
 
@@ -590,11 +657,12 @@ extern "C" void app_main() {
         return;
     }
 
-    const bool rstBurst = embed::checkRstBurstFactoryReset();
+    // RST burst often fires during USB flash / monitor reopen — do NOT wipe creds.
+    // Intentional wipe: hold BOOT (GPIO0) ~3s while app runs.
     const bool gpioHold = embed::factoryResetGpioHeld();
-    if (rstBurst || gpioHold) {
-        ESP_LOGW(TAG, "factory reset — wiping fctry + config portal (rst=%d gpio=%d)",
-                 rstBurst ? 1 : 0, gpioHold ? 1 : 0);
+    (void)embed::checkRstBurstFactoryReset(); // consume counter so it does not stick
+    if (gpioHold) {
+        ESP_LOGW(TAG, "factory reset — wiping fctry + config portal (BOOT held)");
         cogitor::iot::factoryResetSettings();
     }
 
@@ -618,7 +686,12 @@ extern "C" void app_main() {
 
     embed::EventLoop::instance().init();
 
-    const bool portal = embed::needsConfigPortal();
+    bool portal = embed::needsConfigPortal();
+    if (portal) {
+        // Recover without joining SoftAP from the PC (keeps agent internet).
+        (void)tryPortalUartRestore(12000);
+        portal = embed::needsConfigPortal();
+    }
 
     const auto topicStyle =
 #ifdef CONFIG_EMBED_COGITOR_IOT_TOPIC_SHORT
@@ -742,6 +815,7 @@ extern "C" void app_main() {
             ESP_LOGW(TAG, "SPIFFS /storage mount failed — console !LS/!PUT unavailable");
         }
         embed::applet::registerDefaultBuiltins(applets);
+        cogitor::iot::registerIotApplet(applets);
         applets.bootstrap(transportPref);
         if (auto* iot = registry.getService<cogitor::iot::IotService>()) {
             cogitor::iot::registerAppletRpc(*iot);

@@ -587,7 +587,8 @@ void Console::cmdStop(char* args) noexcept
         return;
     }
     if (std::strcmp(name, "uart") == 0 || std::strcmp(name, "rpc") == 0 ||
-        std::strcmp(name, "mqtt") == 0 || std::strcmp(name, "coap") == 0) {
+        std::strcmp(name, "iot") == 0 || std::strcmp(name, "mqtt") == 0 ||
+        std::strcmp(name, "coap") == 0) {
         replyErr("stop via applet RPC, not console");
         return;
     }

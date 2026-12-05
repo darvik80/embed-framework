@@ -30,3 +30,4 @@
 #include "cogitor_iot/ntp_service.hpp"
 #include "cogitor_iot/log_service.hpp"
 #include "cogitor_iot/applet_rpc.hpp"
+#include "cogitor_iot/iot_applet.hpp"

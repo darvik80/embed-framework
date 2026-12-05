@@ -8,9 +8,7 @@ namespace embed::applet {
 
 void registerDefaultBuiltins(Runtime& rt)
 {
-#if EMBED_APPLET_HAS_METRICS
-    rt.registerFactory(std::make_unique<SimpleFactory>("metrics", Role::Normal, 2048));
-#endif
+// metrics is not a separate applet — gated by iot config (metricsEnabled / metricsPeriodS).
 #if EMBED_APPLET_HAS_OTA
     rt.registerFactory(std::make_unique<SimpleFactory>("ota", Role::Normal, 4096));
 #endif
