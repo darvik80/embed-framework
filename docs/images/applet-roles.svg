@@ -32,7 +32,8 @@
   <text class="t2" x="536" y="84">led · garland · lua</text>
   <text class="t2" x="536" y="104">uart · rpc</text>
   <text class="t2" x="536" y="128">start / stop via RPC</text>
-  <text class="t2" x="536" y="148">dependsOn + refs</text>
-  <text class="t2" x="536" y="180">Own domain objects</text>
-  <text class="t2" x="536" y="200">in start(); tear down</text>
+  <text class="t2" x="536" y="148">NVS autostart list</text>
+  <text class="t2" x="536" y="168">dependsOn + refs</text>
+  <text class="t2" x="536" y="192">Own domain objects</text>
+  <text class="t2" x="536" y="212">in start(); tear down</text>
 </svg>

@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="300" viewBox="0 0 820 300" role="img" aria-labelledby="title desc">
+  <title id="title">Bootstrap and Normal autostart</title>
+  <desc id="desc">Core and Transport always start; Normal applets follow NVS autostart list</desc>
+  <defs>
+    <style>
+      .box { stroke-width: 1.5; }
+      .t1 { font: 600 14px ui-sans-serif, system-ui, sans-serif; fill: #0f172a; }
+      .t2 { font: 400 12px ui-sans-serif, system-ui, sans-serif; fill: #334155; }
+      .t3 { font: 600 11px ui-sans-serif, system-ui, sans-serif; fill: #64748b; }
+      .conn { stroke: #64748b; stroke-width: 2; fill: none; marker-end: url(#arrow); }
+      .lab { font: 400 11px ui-sans-serif, system-ui, sans-serif; fill: #475569; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/>
+    </marker>
+  </defs>
+
+  <rect class="box" x="24" y="40" width="160" height="72" rx="10" fill="#e0f2fe" stroke="#0284c7"/>
+  <text class="t1" x="44" y="72">bootstrap()</text>
+  <text class="t2" x="44" y="92">create instances</text>
+
+  <path class="conn" d="M184 76 L240 76"/>
+
+  <rect class="box" x="240" y="24" width="160" height="48" rx="10" fill="#fef3c7" stroke="#d97706"/>
+  <text class="t1" x="260" y="54">start Core iot</text>
+
+  <rect class="box" x="240" y="88" width="160" height="48" rx="10" fill="#dbeafe" stroke="#2563eb"/>
+  <text class="t1" x="252" y="118">start Transport</text>
+
+  <path class="conn" d="M400 76 L456 76"/>
+
+  <rect class="box" x="456" y="40" width="160" height="72" rx="10" fill="#ede9fe" stroke="#7c3aed"/>
+  <text class="t1" x="472" y="68">NVS autostart</text>
+  <text class="t2" x="472" y="88">comma names</text>
+
+  <path class="conn" d="M616 76 L672 76"/>
+
+  <rect class="box" x="672" y="40" width="124" height="72" rx="10" fill="#dcfce7" stroke="#16a34a"/>
+  <text class="t1" x="688" y="72">Normal</text>
+  <text class="t2" x="688" y="92">start listed</text>
+
+  <path class="conn" d="M536 112 L536 168"/>
+  <text class="lab" x="544" y="148">missing key</text>
+
+  <rect class="box" x="416" y="168" width="240" height="56" rx="10" fill="#fef9c3" stroke="#ca8a04"/>
+  <text class="t1" x="436" y="192">first boot: start all Normal</text>
+  <text class="t2" x="436" y="210">then persistAutostart()</text>
+
+  <text class="t3" x="24" y="260">start / stop (Normal only) rewrite NVS. Core / Transport start must not wipe the list.</text>
+  <text class="t2" x="24" y="280">Empty list is valid: no Normal applets after reboot.</text>
+</svg>

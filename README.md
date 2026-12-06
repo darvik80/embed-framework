@@ -28,22 +28,7 @@ Applets are **not** a parallel application model. Services remain the mechanics;
 
 ![Runtime layers](docs/images/architecture-layers.svg)
 
-```mermaid
-flowchart LR
-  subgraph ops [Operators]
-    P[Cogitor UI]
-    U[UART console]
-  end
-  subgraph device [Device]
-    A[Applets]
-    S[Services]
-    E[embed + IDF]
-  end
-  P -->|RPC applet/cmd| A
-  U -->|! lines| A
-  A -->|enable / config| S
-  S --> E
-```
+![Interaction](docs/images/applet-interaction.svg)
 
 ---
 
@@ -73,6 +58,8 @@ Full detail: **[docs/applets.md](docs/applets.md)**. Roles:
 
 ![Applet roles](docs/images/applet-roles.svg)
 
+![Lifecycle](docs/images/applet-lifecycle.svg)
+
 | Applet | Role | What it does |
 |--------|------|----------------|
 | `iot` | Core | Gates NTP / logs / metrics / OTA / desired attrs; cannot be destroyed |
@@ -81,19 +68,6 @@ Full detail: **[docs/applets.md](docs/applets.md)**. Roles:
 | `garland` | Normal | On-device effects; `dependsOn: led` |
 | `lua` | Normal | One script `/storage/apps/lua/main.lua`; `source-*` editor contract |
 | `uart` / `rpc` | Normal | Shared `!` console (UART vs Cogitor `cmd`) |
-
-```mermaid
-stateDiagram-v2
-  [*] --> Stopped
-  Stopped --> Running: start
-  Running --> Stopped: stop
-  Running --> Failed: hard error
-  Failed --> Stopped: stop
-  note right of Running
-    Core iot: stop pauses gates only
-    Transport: use transport.set
-  end note
-```
 
 **Lua (v1):** IEEE CRC-32 chunk transfer; sandbox without `io`/`os`/`package`; bindings `gpio`, `led`, `iot`, `log`, `every`. Platform editor UI is specified in the applets contract — this repository does not modify `iot-platform-go`.
 
@@ -124,7 +98,7 @@ sequenceDiagram
   M->>M: registerAppletRpc / registerDeviceRpc
 ```
 
-Transport switch: `applet` `transport.set` persists NVS, answers `scheduled`, reboots (~400 ms). Boot starts only the stored transport.
+Transport switch: `applet` `transport.set` persists NVS, answers `scheduled`, reboots (~400 ms). Boot starts only the stored transport. Normal autostart: [applet-autostart.svg](docs/images/applet-autostart.svg).
 
 ![Boot sequence](docs/images/seq-boot.svg)
 

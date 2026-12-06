@@ -10,37 +10,17 @@ Services are the durable machinery: Wi‑Fi, MQTT/CoAP sockets, LED RMT, metrics
 
 Applets are a thin lifecycle and configuration surface for humans and the cloud UI. They do **not** duplicate the service stack. A builtin applet instance is created at bootstrap; `start` / `stop` enable or disable behavior; `manifest.properties` drives forms; optional `manifest.ui` declares panels (for example the Lua `editor`).
 
-```mermaid
-flowchart TB
-  subgraph platform [Cogitor Platform]
-    UI[Applets UI]
-    RPC[RPC applet / cmd]
-  end
-  subgraph applets [Applet Runtime]
-    IOT[iot Core]
-    TR[mqtt / coap Transport]
-    N[led garland lua uart rpc]
-  end
-  subgraph services [ServiceRegistry]
-    W[WifiService]
-    M[MqttService / Coap]
-    I[IotService]
-    L[LedStripService]
-    X[Metrics Ntp Log Ota …]
-  end
-  UI --> RPC
-  RPC --> applets
-  IOT --> I
-  IOT --> X
-  TR --> M
-  N --> L
-  N --> I
-  services --> embed[embed EventLoop + FreeRTOS]
-```
+Architecture and wiring use **hand SVG** (`docs/images/*.svg`). Mermaid stays for **sequence** only.
 
 ![Layer stack](images/architecture-layers.svg)
 
+![Interaction](images/applet-interaction.svg)
+
 ![Applet roles](images/applet-roles.svg)
+
+![Lifecycle](images/applet-lifecycle.svg)
+
+![Autostart](images/applet-autostart.svg)
 
 ## Core framework (`components/embed`)
 
@@ -139,6 +119,8 @@ sequenceDiagram
   Main->>Rt: bootstrap(transportPref)
   Main->>Iot: registerAppletRpc + registerDeviceRpc
 ```
+
+Rendered export: [seq-boot.svg](images/seq-boot.svg). Autostart rules: [applet-autostart.svg](images/applet-autostart.svg).
 
 LED and similar HW applets must register **after** `startAll()` so services have completed hardware init.
 

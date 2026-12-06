@@ -1,6 +1,15 @@
 # Architecture
 
-Operator-facing applets, roles, and bootstrap: **[applets.md](applets.md)**. Layer diagram: [images/architecture-layers.svg](images/architecture-layers.svg).
+Operator-facing applets, roles, and bootstrap: **[applets.md](applets.md)**.
+
+Diagrams (SVG for architecture / interaction; Mermaid only for sequences):
+
+- [architecture-layers.svg](images/architecture-layers.svg)
+- [applet-interaction.svg](images/applet-interaction.svg)
+- [applet-roles.svg](images/applet-roles.svg)
+- [applet-lifecycle.svg](images/applet-lifecycle.svg)
+- [applet-autostart.svg](images/applet-autostart.svg)
+- [seq-boot.svg](images/seq-boot.svg) · [seq-transport-switch.svg](images/seq-transport-switch.svg)
 
 ## Layering
 

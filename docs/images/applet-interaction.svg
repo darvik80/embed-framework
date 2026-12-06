@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="460" viewBox="0 0 860 460" role="img" aria-labelledby="title desc">
+  <title id="title">Applet and service interaction</title>
+  <desc id="desc">Operators reach applets via Cogitor RPC or UART; applets gate services; services sit on embed EventLoop</desc>
+  <defs>
+    <style>
+      .box { stroke-width: 1.5; }
+      .panel { fill: #f8fafc; stroke: #94a3b8; stroke-width: 1.25; stroke-dasharray: 4 3; }
+      .t1 { font: 600 14px ui-sans-serif, system-ui, sans-serif; fill: #0f172a; }
+      .t2 { font: 400 12px ui-sans-serif, system-ui, sans-serif; fill: #334155; }
+      .t3 { font: 600 11px ui-sans-serif, system-ui, sans-serif; fill: #64748b; }
+      .conn { stroke: #64748b; stroke-width: 2; fill: none; marker-end: url(#arrow); }
+      .lab { font: 400 11px ui-sans-serif, system-ui, sans-serif; fill: #475569; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/>
+    </marker>
+  </defs>
+
+  <!-- Operators -->
+  <rect class="panel" x="24" y="16" width="200" height="200" rx="12"/>
+  <text class="t3" x="40" y="38">OPERATORS</text>
+  <rect class="box" x="40" y="52" width="168" height="56" rx="8" fill="#e0f2fe" stroke="#0284c7"/>
+  <text class="t1" x="56" y="76">Cogitor UI</text>
+  <text class="t2" x="56" y="94">applets / forms</text>
+  <rect class="box" x="40" y="128" width="168" height="56" rx="8" fill="#e0f2fe" stroke="#0284c7"/>
+  <text class="t1" x="56" y="152">UART console</text>
+  <text class="t2" x="56" y="170">!PING !PUT !APPS</text>
+
+  <!-- Applets -->
+  <rect class="panel" x="280" y="16" width="280" height="200" rx="12"/>
+  <text class="t3" x="296" y="38">APPLET RUNTIME</text>
+  <rect class="box" x="296" y="52" width="116" height="48" rx="8" fill="#fef3c7" stroke="#d97706"/>
+  <text class="t1" x="312" y="74">iot</text>
+  <text class="t2" x="312" y="90">Core</text>
+  <rect class="box" x="428" y="52" width="116" height="48" rx="8" fill="#dbeafe" stroke="#2563eb"/>
+  <text class="t1" x="444" y="74">mqtt / coap</text>
+  <text class="t2" x="444" y="90">Transport</text>
+  <rect class="box" x="296" y="116" width="248" height="72" rx="8" fill="#dcfce7" stroke="#16a34a"/>
+  <text class="t1" x="312" y="140">Normal</text>
+  <text class="t2" x="312" y="158">led · garland · lua</text>
+  <text class="t2" x="312" y="174">uart · rpc · NVS autostart</text>
+
+  <!-- Services -->
+  <rect class="panel" x="620" y="16" width="216" height="200" rx="12"/>
+  <text class="t3" x="636" y="38">SERVICES</text>
+  <rect class="box" x="636" y="52" width="184" height="148" rx="8" fill="#dcfce7" stroke="#16a34a"/>
+  <text class="t1" x="652" y="78">ServiceRegistry</text>
+  <text class="t2" x="652" y="100">WifiService</text>
+  <text class="t2" x="652" y="118">Mqtt / Coap</text>
+  <text class="t2" x="652" y="136">IotService</text>
+  <text class="t2" x="652" y="154">LedStripService</text>
+  <text class="t2" x="652" y="172">Metrics · Ntp · Ota</text>
+
+  <!-- Bottom embed -->
+  <rect class="box" x="24" y="360" width="812" height="72" rx="12" fill="#f1f5f9" stroke="#475569"/>
+  <text class="t1" x="44" y="390">embed EventLoop + FreeRTOS + ESP-IDF</text>
+  <text class="t2" x="44" y="412">Signal/Slot · NVS fctry · SPIFFS /storage · third_party libcoap · Lua 5.4</text>
+
+  <!-- Edges operators → applets -->
+  <path class="conn" d="M208 80 L280 80"/>
+  <text class="lab" x="214" y="72">RPC applet/cmd</text>
+  <path class="conn" d="M208 156 L280 156"/>
+  <text class="lab" x="222" y="148">! lines</text>
+
+  <!-- Edges applets → services -->
+  <path class="conn" d="M560 76 L636 76"/>
+  <text class="lab" x="568" y="68">gates</text>
+  <path class="conn" d="M560 144 L636 144"/>
+  <text class="lab" x="560" y="136">enable / own</text>
+
+  <!-- Services / applets → embed -->
+  <path class="conn" d="M420 216 L420 360"/>
+  <text class="lab" x="428" y="300">start / stop</text>
+  <text class="lab" x="428" y="316">config-set</text>
+  <path class="conn" d="M728 216 L728 360"/>
+  <text class="lab" x="736" y="300">embed_evt</text>
+</svg>
