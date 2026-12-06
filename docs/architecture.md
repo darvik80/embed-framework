@@ -1,16 +1,19 @@
 # Architecture
 
+Operator-facing applets, roles, and bootstrap: **[applets.md](applets.md)**. Layer diagram: [images/architecture-layers.svg](images/architecture-layers.svg).
+
 ## Layering
 
 ```
 ┌─────────────────────────────────────────┐
-│ main (product / demo wiring, Kconfig)   │
+│ main (product wiring, Kconfig)          │
 ├─────────────────────────────────────────┤
 │ cogitor_iot / alicloud_* / thingsboard  │
-│   (alicloud_oss: OssService + upload)   │
+│   (+ embed_lua / embed_applet façades)  │
 ├─────────────────────────────────────────┤
 │ embed_extra (camera, mjpeg, led strip)  │
-│ embed_core  (wifi, mqtt, metrics)       │
+│ embed_core  (wifi, metrics, settings)   │
+│ embed_mqtt / embed_coap / embed_http_*  │
 ├─────────────────────────────────────────┤
 │ embed (registry, event loop, signal)    │
 └─────────────────────────────────────────┘

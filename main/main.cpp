@@ -19,6 +19,9 @@
 #include "embed_extra/led_strip_service.hpp"
 #include "embed_extra/led_applet.hpp"
 #endif
+#if EMBED_APPLET_HAS_LUA
+#include "embed_lua/lua_applet.hpp"
+#endif
 
 #include "esp_tls.h"
 #include "esp_log.h"
@@ -385,6 +388,9 @@ extern "C" void app_main() {
         cogitor::iot::registerIotApplet(applets);
 #if EMBED_APPLET_HAS_LED
         embed::registerLedApplets(applets);
+#endif
+#if EMBED_APPLET_HAS_LUA
+        embed::registerLuaApplet(applets);
 #endif
         applets.bootstrap(transportPref);
         if (auto* iot = registry.getService<cogitor::iot::IotService>()) {

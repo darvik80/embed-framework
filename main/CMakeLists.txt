@@ -5,6 +5,7 @@ set(MAIN_REQUIRES
     embed_extra
     cogitor_iot
     embed_applet
+    embed_lua
     esp_driver_gpio
     esp_driver_uart
     esp_timer

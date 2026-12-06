@@ -1,0 +1,22 @@
+menu "Embed Lua Applet"
+
+    config EMBED_APPLET_LUA
+        bool "Builtin applet: lua (one script)"
+        default y
+        help
+            Single user Lua script at /storage/apps/lua/main.lua.
+            Platform editor uses applet source-* RPC.
+
+    config EMBED_LUA_MEM_KB
+        int "Lua heap limit (KB)"
+        depends on EMBED_APPLET_LUA
+        range 16 256
+        default 64
+
+    config EMBED_LUA_SCRIPT_MAX
+        int "Max script size (bytes)"
+        depends on EMBED_APPLET_LUA
+        range 1024 16384
+        default 16384
+
+endmenu

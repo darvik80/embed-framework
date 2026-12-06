@@ -23,10 +23,11 @@ components/embed_http_client/  # HttpClient (esp_http_client) — OTA downloads
 components/embed_http_server/  # HttpServer (esp_http_server) — portal / MJPEG
 components/embed_extra/# Camera, MJPEG, WS2812 LED strip
 components/embed_applet/ # applet runtime + uart/rpc console; menuconfig toggles mqtt/coap/uart/rpc
+components/embed_lua/  # builtin lua applet (one script + gpio/led/iot bindings)
 components/cogitor_iot/# Cogitor IoT Platform device SDK (preferred cloud path; owns NVS + config portal)
 components/alicloud_*/ # cloud providers (C + thin C++ wrappers OK; OSS + OssUploadService)
 components/<vendor>/   # other providers implementing embed::MqttCredentials etc.
-third_party/           # vendored upstream only (EXTRA_COMPONENT_DIRS); libcoap, …
+third_party/           # vendored upstream only (EXTRA_COMPONENT_DIRS); libcoap, lua 5.4, …
 ```
 
 Do not put product/demo services in framework components. Demo services live in `main/`.

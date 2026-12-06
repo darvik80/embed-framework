@@ -1,8 +1,10 @@
 # ТЗ для Cogitor IoT Platform: встроенные апплеты, консоль и CoAP
 
-Версия: v3.2 · Прошивка: `embed-framework` (ESP32-S3, ESP-IDF 5.5)
+Версия: v3.4 · Прошивка: `embed-framework` (ESP32-S3, ESP-IDF 5.5)
 
-Документ определяет контракт между прошивкой `embed-framework` и Cogitor IoT Platform. Builtin-апплеты встроены в образ; `Kind::External` зарезервирован (update stub). Файлы SPIFFS — данные, не исполняемый код.
+Документ определяет контракт между прошивкой `embed-framework` и Cogitor IoT Platform. Builtin-апплеты встроены в образ; `Kind::External` зарезервирован (update stub). SPIFFS — данные и **один** пользовательский Lua-скрипт (`/storage/apps/lua/main.lua`).
+
+**v3.4.** Единая вкладка Applets (List / Console / Install / Details). Для builtin `lua` (если `features` содержит `lua`): панель **editor** в Details + RPC `source-*` (один скрипт, без multi-app install-by-URL).
 
 ---
 
@@ -11,22 +13,23 @@
 Платформа должна:
 
 * обнаруживать поддержку апплетов и транспортов через reported-атрибуты;
-* показывать builtin-апплеты `iot`, `led`, `mqtt`, `coap`, `uart`, `rpc`;
-* включать/выключать обычные апплеты через RPC `applet` (`start`/`stop`);
+* показывать **единую** вкладку Applets (List / Console / Install) для любого устройства с `features: applets`;
+* показывать builtin-апплеты `iot`, `led`, `garland`, `lua` (если в образе), `mqtt`, `coap`, `uart`, `rpc` (и остальные из `list`);
+* включать/выключать обычные апплеты через RPC `applet` (`start`/`stop`/`restart`);
 * переключать единственный активный IoT-транспорт между MQTT и CoAP;
-* предоставлять операторскую консоль через UART и фильтрованный RPC `cmd`;
-* передавать файлы чанками в SPIFFS через общий консольный протокол;
+* предоставлять операторскую консоль через UART и фильтрованный RPC `cmd` (подвкладка Console);
+* передавать файлы чанками в SPIFFS через `applet/install-*` (кнопка Install / Update);
+* для `lua`: редактор исходника в Details (`manifest.ui` panel `editor`) и RPC `source-*`;
 * поддерживать CoAP binding: DTLS-PSK, POST uplink и Observe downlink.
 
 В эту спецификацию не входят:
 
 * полноценная установка/обновление external-апплетов (RPC `update` → `501`);
-* установка файлов по URL и редактор исходного кода;
+* установка скриптов/апплетов по URL;
 * проверка цифровой подписи загружаемых файлов;
-* динамическая загрузка исполняемого кода из SPIFFS;
-* апплет Lua и его UI (`editor`/`exec`) — отдельная будущая спецификация.
+* Wasm / Python / несколько независимых script-апплетов (v1 = **один** файл `main.lua`).
 
-Действия `install-begin`, `install-chunk`, `install-end`, `install-abort` сохраняют обычный файл в SPIFFS.
+Действия `install-*` сохраняют произвольный файл в SPIFFS. Действия `source-*` пишут только скрипт апплета `lua`.
 
 ---
 
@@ -54,22 +57,28 @@
 | `iot` | core | builtin | Cloud features NTP/logs/metrics/OTA — compile-time + `config-get`/`config-set` |
 | `led` | normal | builtin | WS2812: владеет `LedStripService` + RPC `led_attach`/`set_led`/… |
 | `garland` | normal | builtin | Эффекты гирлянды (dependsOn=`led`); конфиг как plugin `led-garland` |
+| `lua` | normal | builtin | Один пользовательский Lua-скрипт (`main.lua`); editor + `source-*` |
 | `mqtt` | transport | builtin | IoT-транспорт MQTT |
 | `coap` | transport | builtin | IoT-транспорт CoAP |
 | `uart` | normal | builtin | Консоль UART |
 | `rpc` | normal | builtin | Консоль через RPC `cmd` / `install-*` |
 
-Отдельных апплетов `ota` / `metrics` / `ntp` / `logs` нет — всё внутри `iot`. Состав образа задаёт menuconfig Cogitor IoT → iot applet features (`COGITOR_IOT_*`); рантайм — `*Enabled` в config.
+Отдельных апплетов `ota` / `metrics` / `ntp` / `logs` нет — всё внутри `iot`. Состав образа задаёт menuconfig. `lua` появляется в `list` / `reported.apps` только если собран (`features` содержит `"lua"`).
 
 ### 2.4. Жизненный цикл
 
-После bootstrap у каждого зарегистрированного builtin есть экземпляр. Состояния на проводе:
+После bootstrap у каждого зарегистрированного builtin есть экземпляр. Состояния на проводе (общий словарь с STM32 / UI):
 
-* `enabled` — запущен;
-* `disabled` — остановлен;
-* `failed` — ошибка старта.
+| Wire | Смысл | Устаревший alias |
+|---|---|---|
+| `running` | запущен | `enabled` |
+| `stopped` | остановлен | `disabled` |
+| `failed` | ошибка старта | — |
+| `missing` | экземпляр отсутствует (external / будущие сценарии) | — |
 
-`start` / `stop` = enable / disable. Для builtin `create`/`destroy` → `400 builtin always present`. Автозапуск Normal в NVS. Desired `apps` не применяется.
+Устройство **должно** отдавать `running`/`stopped` в `list`, `status`, `info` и `reported.apps`. Платформа ещё принимает `enabled`/`disabled` как aliases (`enabled`→`running`, `disabled`→`stopped`), но новый код прошивки их не шлёт.
+
+`start` / `stop` / `restart` = lifecycle. Для builtin `create`/`destroy` → `400 builtin always present`. Автозапуск Normal в NVS. Desired `apps` не применяется.
 
 Транспорты самоисключающие: активен только `mqtt` или `coap` (`transport.set` + reboot).
 
@@ -85,31 +94,33 @@
     "available": ["mqtt", "coap"]
   },
   "apps": {
-    "iot": "enabled",
-    "coap": "enabled",
-    "mqtt": "disabled",
-    "led": "enabled",
-    "uart": "enabled",
-    "rpc": "enabled"
+    "iot": "running",
+    "coap": "running",
+    "mqtt": "stopped",
+    "led": "running",
+    "uart": "running",
+    "rpc": "running"
   }
 }
 ```
+
+Платформа определяет семейство embed по наличию объекта `transport` (без него — STM32). UI при этом **не** ветвится: Console и Install доступны в обоих случаях.
 
 ### 3.1. Features
 
 | Feature | Значение |
 |---|---|
-| `applets` | RPC `applet` и вкладка Applets |
-| `rpc` | Апплет `rpc` и метод `cmd` |
-| `uart` | UART-консоль |
+| `applets` | RPC `applet` и вкладка Applets (List + Console + Install) |
+| `rpc` | Апплет `rpc` и метод `cmd` (без `rpc` Console на платформе недоступна по RPC) |
+| `uart` | UART-консоль на устройстве |
 
 Транспорты **не** дублируются в `features` — только в `transport.available`.
 
 ### 3.2. Apps и transport
 
-* `reported.apps` — состояния всех экземпляров (`enabled`/`disabled`/`failed`).
+* `reported.apps` — состояния всех экземпляров (`running`/`stopped`/`failed`).
 * `reported.apps` — отчёт; платформа не пишет `desired.apps`.
-* `reported.transport.active` / `available` — активный и собранные транспорты.
+* `reported.transport.active` / `available` — активный и собранные транспорты; при наличии `available` UI показывает переключатель транспорта.
 
 ---
 
@@ -218,10 +229,10 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 ```json
 {
   "applets": [
-    { "name": "coap", "kind": "builtin", "role": "transport", "state": "enabled", "ram": 16384, "refs": 0, "version": "1.0.0" },
-    { "name": "mqtt", "kind": "builtin", "role": "transport", "state": "disabled", "ram": 0, "refs": 0, "version": "1.0.0" },
-    { "name": "led", "kind": "builtin", "role": "normal", "state": "enabled", "ram": 1024, "refs": 0, "version": "1.0.0" },
-    { "name": "iot", "kind": "builtin", "role": "core", "state": "enabled", "ram": 3072, "refs": 0, "version": "1.0.0" }
+    { "name": "coap", "kind": "builtin", "role": "transport", "state": "running", "ram": 16384, "refs": 0, "version": "1.0.0" },
+    { "name": "mqtt", "kind": "builtin", "role": "transport", "state": "stopped", "ram": 0, "refs": 0, "version": "1.0.0" },
+    { "name": "led", "kind": "builtin", "role": "normal", "state": "running", "ram": 1024, "refs": 0, "version": "1.0.0" },
+    { "name": "iot", "kind": "builtin", "role": "core", "state": "running", "ram": 3072, "refs": 0, "version": "1.0.0" }
   ]
 }
 ```
@@ -231,8 +242,8 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 | `name` | string | `[a-z0-9_-]{1,15}` |
 | `kind` | string | `builtin` или `external` |
 | `role` | string | `normal`, `transport`, `core` |
-| `state` | enum | `enabled`, `disabled`, `failed` |
-| `ram` | number | Оценка памяти; `0` если `disabled` |
+| `state` | enum | `running`, `stopped`, `failed` (`enabled`/`disabled` — deprecated aliases) |
+| `ram` | number | Оценка памяти; `0` если `stopped` |
 | `refs` | number | Число зависимых апплетов |
 | `version` | string | Версия |
 
@@ -245,12 +256,12 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 ```json
 {
   "apps": {
-    "iot": "enabled",
-    "led": "disabled",
-    "mqtt": "disabled",
-    "coap": "enabled",
-    "uart": "enabled",
-    "rpc": "enabled"
+    "iot": "running",
+    "led": "stopped",
+    "mqtt": "stopped",
+    "coap": "running",
+    "uart": "running",
+    "rpc": "running"
   }
 }
 ```
@@ -266,7 +277,7 @@ Downlink использует Observe (RFC 7641). Устройство подп�
   "name": "rpc",
   "kind": "builtin",
   "role": "normal",
-  "state": "enabled",
+  "state": "running",
   "ram": 2048,
   "refs": 0,
   "version": "1.0.0",
@@ -282,7 +293,7 @@ Downlink использует Observe (RFC 7641). Устройство подп�
           "id": "term",
           "type": "console",
           "title": "Terminal",
-          "bind": { "invoke": { "method": "cmd", "in": "line", "out": "reply" } }
+          "bind": { "invoke": { "method": "cmd", "in": "line", "out": "text" } }
         },
         {
           "id": "hist",
@@ -298,7 +309,7 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 
 При поддержке конфигурации ответ содержит `config`. Неизвестный `name` → `404 not installed`.
 
-Полный контракт `manifest.ui` — §5.8.
+Полный контракт `manifest.ui` — §5.8. Console — общая подвкладка через RPC `cmd`. Details: identity + `properties` + при наличии panel `editor` — редактор скрипта (`source-*`, §5.10).
 
 ### 5.4. `create` и `destroy`
 
@@ -306,18 +317,19 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 
 Для **external** (когда появится): `create`/`destroy` управляют экземпляром; stub пока через `update` → `501`.
 
-### 5.5. `start`, `stop`, `update`
+### 5.5. `start`, `stop`, `restart`, `update`
 
 ```json
 { "id": "6", "method": "applet", "params": { "action": "start", "name": "led" } }
 { "id": "7", "method": "applet", "params": { "action": "stop", "name": "led" } }
+{ "id": "7b", "method": "applet", "params": { "action": "restart", "name": "led" } }
 { "id": "8", "method": "applet", "params": { "action": "update", "name": "led" } }
 ```
 
-* `start` / `stop` = enable / disable; Normal попадает в NVS autostart.
-* `mqtt`/`coap`: `409 use transport.set`.
-* `iot` (Core): `stop` → `409 always on`; NTP/logs/metrics/OTA через `config-set`.
-* `update` на builtin → `400 update not supported`; на external → `501 not implemented`.
+* `start` / `stop` / `restart` — lifecycle; Normal попадает в NVS autostart.
+* `mqtt`/`coap`: `409 use transport.set` (в UI — только Switch transport).
+* `iot` (Core): `stop`/`restart` → `409 always on`; NTP/logs/metrics/OTA через `config-set`.
+* `update` на builtin → `400 update not supported`; на external → `501 not implemented`. Установка файла с платформы — через `install-*`, не через `update`.
 * `refs > 0` → `409 refs > 0`.
 * Остановка `rpc` отключает `cmd` и `install-*` до нового `start`.
 
@@ -365,6 +377,39 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 * Ошибка сохранения возвращает `500 config write failed`.
 * Платформа не должна показывать форму конфигурации, если `info.manifest.properties` отсутствует или пуст.
 * **Источник правды для формы** — `info.manifest.properties` (только скомпилированные фичи). Не хардкодить полный набор ключей на платформе.
+
+#### Схема `manifest.properties[]`
+
+Каждый элемент — описание поля формы (подмножество plugin `FormField`). Неизвестный `type` — **скрыть** поле (не рендерить `String(object)`).
+
+| `type` | Значение в config | Доп. ключи |
+|---|---|---|
+| `boolean` | bool | `label`, `default` |
+| `number` | number | `min`, `max`, `default`, `label` |
+| `string` | string | `label`, `default`, `placeholder` |
+| `enum` | string | `values[]`, `default`, `label` |
+| `time` | `"HH:MM"` | `label`, `default` |
+| `timezone` | IANA string или `""` (local) | `label`, `placeholder` |
+| `object` | object | `fields[]` — вложенные properties (рекурсия) |
+| `array` | array of objects | `fields[]` — форма элемента; `add` — default item; `add_label` / `remove_label`; `max` — лимит длины |
+
+Пример (фрагмент `garland`):
+
+```json
+{
+  "key": "strips",
+  "type": "array",
+  "label": "Strips",
+  "max": 4,
+  "add": { "gpio": 16, "length": 8 },
+  "add_label": "Add strip",
+  "remove_label": "Delete strip",
+  "fields": [
+    { "key": "gpio", "type": "number", "label": "GPIO", "min": 0 },
+    { "key": "length", "type": "number", "label": "LEDs", "min": 1, "max": 256 }
+  ]
+}
+```
 
 #### Compile-time фичи `iot` (menuconfig → Cogitor IoT → iot applet features)
 
@@ -430,14 +475,14 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 | `actions` | кнопки | `items[]`: `label` + `invoke` |
 | `status` | read-only поля | `bind.fields` или snapshot `info` |
 | `logs` | поток логов | фильтр `module` (опционально) |
-| `editor` | текст/код | зарезервирован; детали — будущая Lua-спека |
+| `editor` | текст/код (Lua) | `bind`: get/set через `applet` `source-get` / `source-begin|chunk|end`; `lang` (напр. `"lua"`) |
 
 #### Invoke
 
 Единый контракт вызова:
 
 ```json
-{ "method": "cmd", "in": "line", "out": "reply" }
+{ "method": "cmd", "in": "line", "out": "text" }
 ```
 
 или через applet RPC:
@@ -464,9 +509,9 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 
 Отдельных апплетов `metrics` / `ota` нет — часть `iot`. `iot` нельзя stop; гейты только через `config-set`.
 
-### 5.8. Передача файла: `install-*`
+### 5.9. Передача файла: `install-*`
 
-Этот контракт передаёт файл в SPIFFS `/storage`. Он не устанавливает исполняемый апплет, не проверяет формат исполняемого кода или цифровую подпись и не меняет автозапуск.
+Этот контракт передаёт файл в SPIFFS `/storage`. Он не устанавливает исполняемый апплет, не проверяет формат исполняемого кода или цифровую подпись и не меняет автозапуск. Кнопка **Install / Update** на вкладке Applets использует тот же поток и для embed, и для STM32.
 
 ```json
 {
@@ -482,7 +527,30 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 }
 ```
 
-`path` задаётся относительно `/storage`. Если поле отсутствует, используется `apps/<name>.bin`.
+Альтернативная форма (модалка платформы, общий контракт со STM32):
+
+```json
+{
+  "id": "12",
+  "method": "applet",
+  "params": {
+    "action": "install-begin",
+    "name": "profile",
+    "file": "app",
+    "size": 4305,
+    "crc32": "77702bc2"
+  }
+}
+```
+
+| Поле | Правило |
+|---|---|
+| `path` | относительно `/storage`; если задан — используется как есть |
+| `file` | `app` → `apps/<name>.app`; `json` → `apps/<name>.json` |
+| оба отсутствуют | `apps/<name>.bin` |
+| оба заданы | `400` — указать одно |
+
+`name`: `^[a-z0-9_-]{1,15}$`, не `iot`. Размер файла ≤ 65536 байт.
 
 ```json
 {
@@ -509,13 +577,13 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 * новый `install-begin` прерывает незавершённую передачу;
 * чанк содержит не более 192 байт до base64-кодирования;
 * `seq` начинается с `0` и увеличивается на единицу;
-* `crc32` чанка считается по декодированным байтам;
-* CRC-32 всего файла задаётся в `install-begin`;
+* `crc32` чанка считается по декодированным байтам (IEEE 802.3);
+* CRC-32 всего файла задаётся в `install-begin` (8 hex);
 * `install-end` проверяет итоговые размер и CRC-32;
 * `install-abort` закрывает передачу и удаляет незавершённый файл;
-* ответ каждого шага содержит `data.reply` с ответом общей консоли.
+* ответ каждого шага содержит `data.text` (и опционально deprecated `data.reply` с тем же значением).
 
-Примеры `data.reply`:
+Примеры `data.text`:
 
 ```text
 !OK READY
@@ -524,7 +592,87 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 !OK ABORTED
 ```
 
-Передача напрямую пишет целевой файл SPIFFS. Платформа не должна считать операцию атомарной заменой существующего файла и не должна использовать её для обновления исполняемого кода.
+Передача напрямую пишет целевой файл SPIFFS. Платформа не должна считать операцию атомарной заменой существующего файла. Для скрипта `lua` использовать `source-*` (§5.10), не произвольный `install-*`.
+
+### 5.10. Скрипт `lua`: `source-*` и editor
+
+Builtin `lua` (если в образе): **один** файл `/storage/apps/lua/main.lua`. Лимит v1: **16 KiB**.
+
+Доступно при наличии экземпляра `lua` (running или stopped). Требуется запущенный `rpc` (как у `install-*`), иначе `503`.
+
+#### Put (чанки, зеркало install)
+
+| action | params |
+|---|---|
+| `source-begin` | `name`=`lua`, `size`, `crc32` (hex) |
+| `source-chunk` | `seq`, `crc32`, `data` (base64, ≤192 B raw) |
+| `source-end` | — |
+| `source-abort` | — |
+
+После успешного `source-end` устройство **перезапускает** апплет `lua` (soft restart), если он был `running`.
+
+#### Get
+
+```json
+{ "action": "source-get", "name": "lua" }
+```
+
+Успех (`size` ≤ 12 KiB):
+
+```json
+{ "code": 0, "data": { "text": "-- script…", "size": 1234, "crc32": "a1b2c3d4" } }
+```
+
+Если файл больше 12 KiB → `413 too large` (v1 cap 16 KiB на put; get одноразовый до 12 KiB покрывает типичные скрипты). Пустой/отсутствующий файл → `text=""`, `size=0`.
+
+#### Details UI
+
+Если `info.manifest.ui` содержит panel `type=editor` (или `lang=lua` в manifest): показать редактор; Load=`source-get`, Save=`source-begin|chunk|end`. Неизвестный panel type — скрыть, не ломать Details.
+
+Пример фрагмента manifest:
+
+```json
+{
+  "kind": "builtin",
+  "abi": 2,
+  "lang": "lua",
+  "title": "Lua script",
+  "ui": {
+    "layout": "stack",
+    "panels": [
+      { "id": "src", "type": "editor", "title": "main.lua",
+        "bind": { "lang": "lua", "get": "source-get", "put": "source-set" } }
+    ]
+  }
+}
+```
+
+(`put` = последовательность begin/chunk/end.)
+
+### 5.11. Lua bindings ABI (v1)
+
+Скрипт выполняется в отдельной FreeRTOS-задаче. Блокирующий `sleep` запрещён. Стандартные `io` / `os.execute` / `package.loadlib` недоступны. Ошибка скрипта → applet `failed` + `failReason`, прошивка жива.
+
+```lua
+gpio.mode(pin, "in"|"out")
+gpio.write(pin, 0|1)
+gpio.read(pin) --> 0|1
+
+led.attach(gpio, count, brightness?)  -- нужен LedStripService (applet led)
+led.detach(gpio)
+led.fill(gpio, r, g, b)
+led.set(gpio, offset, length, r, g, b)
+
+iot.telemetry({ key = number|bool|string, ... })
+iot.attr({ key = ..., ... })
+iot.on_rpc(method, function(params) --> result_table_or_nil end)
+iot.on_desired(function(attrs) end)
+
+log.info(msg) / log.warn(msg) / log.error(msg)
+every(ms, function() end)   -- esp_timer → очередь задачи lua
+```
+
+`reported.features` включает `"lua"`, когда апплет собран.
 
 ---
 
@@ -584,7 +732,7 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 
 ## 7. RPC `cmd`
 
-RPC `cmd` предоставляет фильтрованный доступ к общей консоли.
+RPC `cmd` предоставляет фильтрованный доступ к общей консоли. На платформе это подвкладка **Console** вкладки Applets (одинаково для embed и STM32).
 
 Запрос:
 
@@ -600,20 +748,23 @@ RPC `cmd` предоставляет фильтрованный доступ к 
   "code": 0,
   "message": "ok",
   "data": {
-    "reply": "!OK iot=enabled,coap=enabled,rpc=enabled\n"
+    "text": "!OK iot=running,coap=running,rpc=running\n"
   }
 }
 ```
+
+Поле `data.text` **обязательно** (Cogitor UI читает его). Допустимо дублировать то же значение в deprecated `data.reply` для старых клиентов.
 
 Правила:
 
 * метод доступен только при запущенном апплете `rpc`;
 * разрешены `PING`, `LS`, `RM`, `APPS`, `START`, `STOP`, `BOOT`;
+* быстрые кнопки UI платформы: `PING`, `APPS`, `LS flash`, `LS flash apps`, `LS sd`, `BOOT` (остальные — свободный ввод, в пределах allow-list);
 * `REBOOT` запрещён через `cmd`;
 * потоковые команды `PUT`, `D`, `END`, `ABORT` запрещены через `cmd`;
 * для передачи файлов платформа использует `applet/install-*`;
-* запрещённая команда возвращается в `data.reply` как `!ERR command not allowed over RPC\n`;
-* пустая, слишком длинная или некорректная строка возвращает RPC-ошибку `400 bad line`;
+* запрещённая команда возвращается в `data.text` как `!ERR command not allowed over RPC\n`;
+* пустая, слишком длинная (>300 байт в UI; на устройстве ≤317) или некорректная строка → `400 bad line`;
 * остановленный `rpc` возвращает `503 rpc applet is not running`.
 
 Отдельный штатный RPC `reboot` следует использовать для удалённой перезагрузки. Консольная команда `!REBOOT` предназначена только для UART.
@@ -634,7 +785,7 @@ RPC `cmd` предоставляет фильтрованный доступ к 
 | `501` | `not implemented` | External `update` stub |
 | `503` | `rpc applet is not running`, `applet runtime busy` | Требуемый runtime временно недоступен |
 
-Для `install-*` RPC-оболочка возвращает `code: 0`, если строка была передана консольному parser. Результат самой файловой операции находится в `data.reply` и может начинаться с `!ERR`. Платформа обязана проверять и `code`, и `data.reply`.
+Для `install-*` RPC-оболочка возвращает `code: 0`, если строка была передана консольному parser. Результат самой файловой операции находится в `data.text` (и опционально `data.reply`) и может начинаться с `!ERR`. Платформа обязана проверять и `code`, и текст ответа.
 
 При `408` после `transport.set` нельзя сразу считать переключение неуспешным: устройство уходит в reboot после `scheduled`. Платформа повторно проверяет `reported.transport.active` после нового connect.
 
@@ -656,52 +807,72 @@ SPIFFS нельзя монтировать на flash-encrypted partition в и�
 
 ## 10. Требования к UI платформы
 
+Вкладка Applets **одна и та же** для embed и STM32. Семейство определяется по `reported.transport`, но chrome (List / Console / Install / Details) не скрывается из‑за семейства. Опциональные элементы появляются только по возможностям устройства.
+
 ### 10.1. Вкладка Applets
 
 Вкладка видна, если `reported.features` содержит `applets`.
 
-Сводка:
+Подвкладки:
 
-* `Enabled: N / Total`;
+| Sub-view | Когда |
+|---|---|
+| List | всегда |
+| Console | всегда (RPC `cmd`; на устройстве нужен running `rpc`) |
+
+Сводка на List:
+
+* `Running: N / Total` (по wire-state `running`);
 * `Applets RAM: X KB`;
-* активный / доступные транспорты;
-* предупреждение о возможном offline до 30 с при переключении.
+* чипы транспорта при `transport.available.length > 0`;
+* при `transport.set` — предупреждение о кратком offline / reboot.
 
-Таблица: Name, Kind, Role, Version, State, RAM, Refs, Actions.
+Таблица (всегда): Name, Kind, Version, State, RAM, Refs, Actions. Role можно показать в Details.
 
-Кнопки:
+Действия (capability-based, не family-based):
 
-* `Enable` — для `disabled` + role `normal`;
-* `Disable` — для `enabled` + role `normal` (не transport/core);
-* `Switch transport` — для неактивного `mqtt`/`coap`;
-* `Update` — только `kind=external` (пока stub);
-* без Create/Destroy для builtin;
-* Disable отключена при `refs > 0`.
+| Условие | Actions |
+|---|---|
+| любой ряд | Details |
+| transport (`name` ∈ `transport.available` / active) | без Start/Stop — только Switch transport сверху |
+| `state=missing` + `kind=builtin` | Create (если прошивка ответит не `400`) |
+| `stopped`, не `iot` | Update (модалка `install-*`) + Start; Destroy при `kind=builtin` |
+| `running`, не transport/core-guard | Stop + Restart |
+| `name=iot` или active transport / `refs>0` | Stop/Restart disabled с reason |
 
-UI не показывает редактор исходного кода, установку по URL или поля подписи.
+Кнопки шапки List:
 
-### 10.2. Детали / окно апплета
+* **Install / Update** — всегда (модалка → `install-*`; для embed пишет SPIFFS, см. §5.9);
+* **Refresh** — `applet/list`.
 
-`applet/info`: имя, kind, role, версия, state, RAM, refs, manifest, config при `manifest.properties`.
+UI **не** показывает: установку по URL, поля подписи, Wasm editor. Для `lua` — editor + `source-*` (§5.10).
 
-Окно апплета строится по `manifest.ui` (§5.8):
+### 10.2. Детали апплета
 
-* платформа следует `layout` и `panels`;
-* нет `ui` → только identity + `properties`-форма;
-* неизвестный panel `type` → пропуск / заглушка, окно не падает;
-* `history` — клиентская сессия UI, без хранения на сервере/девайсе.
+`applet/info`: имя, kind, role, версия, state, RAM, refs, manifest, config.
 
-### 10.3. Console (`rpc`)
+Текущий Cogitor:
 
-При feature `rpc` и апплете `rpc`: окно из манифеста — `console` + `history` (§5.3 / §5.8).
+* identity + форма из `manifest.properties` (§5.7 схема) через общий `PluginForm`:
+  * `boolean`→checkbox, `enum`→select, `object`/`array`/`time`/`timezone` — вложенный UI;
+  * неизвестный `type` **скрывается** (запрещено `String(object)` → `[object Object]`);
+  * сохранение через `applet/config-set` (лимит JSON 2048 байт); `timezone: ""` = platform/local;
+* Remove / Destroy по `kind` и состоянию;
+* `manifest.ui` (§5.8) — опциональный контракт на будущее; не блокирует Details, если `ui` нет или type неизвестен.
 
-* команды через RPC `cmd` (`bind.invoke`);
-* без `REBOOT` / streaming в UI; reboot — отдельный RPC; файлы — `install-*`;
-* лента Session только в браузере/клиенте.
+### 10.3. Console
 
-### 10.4. Offline
+Общая подвкладка Applets (не только окно апплета `rpc`):
 
-Последние `reported.apps` / `transport` read-only; RPC недоступны.
+* ввод строки → RPC `cmd` → показ `data.text`;
+* quick: `PING`, `APPS`, `LS flash`, `LS flash apps`, `LS sd`, `BOOT`;
+* без `REBOOT` и streaming (`PUT`/`D`/…) в UI;
+* файлы — только через Install / `install-*`;
+* история сессии только в браузере.
+
+### 10.4. Offline / read-only
+
+Offline или роль viewer: последние `reported.apps` / `transport` read-only; RPC, Console, Install недоступны.
 
 ---
 
@@ -709,19 +880,21 @@ UI не показывает редактор исходного кода, ус�
 
 1. Features только из набора `applets`, `rpc`, `uart`; транспорты в `transport{}`.
 2. Нет отдельных апплетов `ota`/`metrics`/`ntp`/`logs`; фичи `iot` — compile-time `COGITOR_IOT_*` + runtime `*Enabled`; форма только из `manifest.properties`.
-3. `list`/`status`/`info` — состояния `enabled`/`disabled`/`failed` + `role`.
+3. `list`/`status`/`info`/`reported.apps` — состояния `running`/`stopped`/`failed` (+ aliases `enabled`/`disabled`).
 4. Builtin `create`/`destroy` → `400 builtin always present`; Core `stop` → `409 always on`.
-5. `update` builtin → `400`; external → `501`.
-6. `transport.set` → NVS + reboot; после boot один активный транспорт.
+5. `update` builtin → `400`; external → `501`; файлы — `install-*` с `path` или `file=app|json`.
+6. `transport.set` → NVS + reboot; после boot один активный транспорт; UI не трактует `408` как окончательный fail.
 7. CoAP Observe восстанавливается после connect.
 8. Три пропущенных heartbeat → offline.
 9. RPC одинаков на MQTT и CoAP.
-10. UART и `cmd` совпадают на разрешённых командах; `cmd` режет `REBOOT`/streaming.
-11. `cmd`/`install-*` → `503`, если `rpc` disabled.
-12. `install-*` — чанки ≤192 B, CRC-32; не меняет lifecycle builtins.
+10. UART и `cmd` совпадают на разрешённых командах; `cmd` режет `REBOOT`/streaming; ответ в `data.text`.
+11. `cmd`/`install-*` → `503`, если `rpc` stopped.
+12. `install-*` — чанки ≤192 B, CRC-32, size ≤65536; не меняет lifecycle builtins.
 13. `storage` не flash-encrypted; SPIFFS `/storage`.
 14. Ротация token отклоняет старую DTLS-PSK.
-15. При `manifest.abi` ≥ 2 и наличии `ui` платформа рендерит панели по §5.8; `history` не требует серверного API.
+15. UI Applets: List + Console + Install; для `lua` — Details editor + `source-*` (§5.10).
+16. `manifest.ui` (abi ≥ 2): `editor` обязателен к поддержке платформой, если applet в `list` и `lang=lua`.
+17. Один скрипт `main.lua` ≤ 16 KiB; bindings §5.11; ошибка скрипта не роняет устройство.
 
 ---
 

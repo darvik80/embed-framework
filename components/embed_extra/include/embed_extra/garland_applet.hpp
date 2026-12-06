@@ -19,7 +19,7 @@ public:
     applet::Kind kind() const override { return applet::Kind::Builtin; }
     applet::State state() const override { return state_; }
     size_t ramBytes() const override { return state_ == applet::State::Running ? 4096 : 0; }
-    const char* version() const override { return "1.0.0"; }
+    const char* version() const override { return "1.0.1"; }
     const char* dependsOn() const override { return "led"; }
 
     esp_err_t start() override;

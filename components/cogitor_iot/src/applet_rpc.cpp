@@ -16,6 +16,9 @@ namespace cogitor::iot {
 
 static constexpr char TAG[] = "AppletRpc";
 
+static AppletExtraHandler g_extraHandler = nullptr;
+static void* g_extraCtx = nullptr;
+
 namespace {
 
 void respond(IotService& iot, std::string_view id, const embed::applet::OpResult& r)
@@ -216,6 +219,10 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
         return;
     }
 
+    if (g_extraHandler && g_extraHandler(iot, id, p, g_extraCtx)) {
+        return;
+    }
+
     respond(iot, id, {404, "unknown action", {}});
 }
 
@@ -228,6 +235,12 @@ void onReport(void* ctx)
 }
 
 } // namespace
+
+void setAppletExtraHandler(AppletExtraHandler handler, void* ctx)
+{
+    g_extraHandler = handler;
+    g_extraCtx = ctx;
+}
 
 void publishAppletReported(IotService& iot)
 {

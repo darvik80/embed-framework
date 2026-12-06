@@ -557,6 +557,9 @@ std::string Runtime::featuresReportedJson() const
 #if EMBED_APPLET_HAS_UART
     cJSON_AddItemToArray(arr, cJSON_CreateString("uart"));
 #endif
+#if EMBED_APPLET_HAS_LUA
+    cJSON_AddItemToArray(arr, cJSON_CreateString("lua"));
+#endif
     char* printed = cJSON_PrintUnformatted(arr);
     cJSON_Delete(arr);
     std::string out = printed ? printed : "[]";

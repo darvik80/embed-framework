@@ -292,24 +292,40 @@ esp_err_t GarlandApplet::stop()
 
 std::string GarlandApplet::manifestJson() const
 {
-    return "{\"kind\":\"builtin\",\"title\":\"LED garland\",\"abi\":2,"
-           "\"description\":\"WS2812 effects (depends on led)\","
-           "\"dependsOn\":\"led\","
-           "\"properties\":["
-           "{\"key\":\"strips\",\"type\":\"array\",\"label\":\"Strips\","
-           "\"item\":{\"gpio\":{\"type\":\"number\",\"min\":0},"
-           "\"length\":{\"type\":\"number\",\"min\":1,\"max\":256}}},"
-           "{\"key\":\"mode\",\"type\":\"enum\",\"values\":[\"effect\",\"auto\"],\"default\":\"effect\"},"
-           "{\"key\":\"effect\",\"type\":\"enum\",\"values\":[\"off\",\"white\",\"warm\",\"red\",\"green\","
-           "\"blue\",\"blink\",\"strobe\",\"breathe\",\"chase\",\"comet\",\"scanner\",\"fill\","
-           "\"theater\",\"sparkle\",\"fire\",\"rainbow\",\"police\",\"christmas\"],\"default\":\"off\"},"
-           "{\"key\":\"interval_ms\",\"type\":\"number\",\"min\":80,\"max\":5000,\"default\":200},"
-           "{\"key\":\"auto_ms\",\"type\":\"number\",\"min\":1000,\"default\":8000},"
-           "{\"key\":\"brightness\",\"type\":\"number\",\"min\":1,\"max\":255,\"default\":32},"
-           "{\"key\":\"tz\",\"type\":\"string\",\"label\":\"Timezone\"},"
-           "{\"key\":\"quiet\",\"type\":\"object\",\"label\":\"Quiet hours\"},"
-           "{\"key\":\"active\",\"type\":\"object\",\"label\":\"Active hours\"}"
-           "]}";
+    // Nested object/array schema aligned with platform plugin led-garland form.
+    return R"json({"kind":"builtin","title":"LED garland","abi":2,
+"description":"WS2812 effects on-device (depends on led)",
+"dependsOn":"led",
+"properties":[
+{"key":"strips","type":"array","label":"Strips","max":4,
+ "add":{"gpio":16,"length":8},"add_label":"Add strip","remove_label":"Delete strip",
+ "fields":[
+  {"key":"gpio","type":"number","label":"GPIO","min":0},
+  {"key":"length","type":"number","label":"LEDs","min":1,"max":256}
+ ]},
+{"key":"mode","type":"enum","label":"Mode","values":["effect","auto"],"default":"effect"},
+{"key":"effect","type":"enum","label":"Effect","default":"off",
+ "values":["off","white","warm","red","green","blue","blink","strobe","breathe",
+  "chase","comet","scanner","fill","theater","sparkle","fire","rainbow","police","christmas"]},
+{"key":"interval_ms","type":"number","label":"Frame interval ms","min":80,"max":5000,"default":200},
+{"key":"auto_ms","type":"number","label":"Auto cycle ms","min":1000,"max":3600000,"default":8000},
+{"key":"brightness","type":"number","label":"Brightness","min":1,"max":255,"default":32},
+{"key":"tz","type":"timezone","label":"Timezone","placeholder":"e.g. Europe/Moscow (empty = local)"},
+{"key":"quiet","type":"object","label":"Quiet hours (wraps midnight)",
+ "fields":[
+  {"key":"enabled","type":"boolean","label":"Enabled","default":false},
+  {"key":"from","type":"time","label":"From","default":"23:00"},
+  {"key":"to","type":"time","label":"To","default":"07:00"},
+  {"key":"effect","type":"enum","label":"Effect","default":"off",
+   "values":["off","warm","white","breathe"]}
+ ]},
+{"key":"active","type":"object","label":"Only between (night light)",
+ "fields":[
+  {"key":"enabled","type":"boolean","label":"Enabled","default":false},
+  {"key":"from","type":"time","label":"From","default":"18:00"},
+  {"key":"to","type":"time","label":"To","default":"23:00"}
+ ]}
+]})json";
 }
 
 std::string GarlandApplet::configJson() const

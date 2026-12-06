@@ -425,7 +425,8 @@ void Console::cmdPut(char* args) noexcept
     txExpected_ = size;
     txReceived_ = 0;
     txExpectCrc_ = crc;
-    txCrcState_ = 0xFFFFFFFFu;
+    // esp_rom_crc32_le already ~init/~out — 0 starts IEEE 802.3 stream.
+    txCrcState_ = 0;
     txNextSeq_ = 0;
     if (hooks_.setQuiet) {
         hooks_.setQuiet(true, hooks_.ctx);
@@ -459,7 +460,7 @@ void Console::cmdData(char* args) noexcept
         replyErr("bad base64");
         return;
     }
-    const uint32_t gotChunk = esp_rom_crc32_le(0xFFFFFFFFu, raw, static_cast<uint32_t>(n)) ^ 0xFFFFFFFFu;
+    const uint32_t gotChunk = esp_rom_crc32_le(0, raw, static_cast<uint32_t>(n));
     if (gotChunk != chunkCrc) {
         replyErr("chunk crc mismatch");
         return;
@@ -490,7 +491,7 @@ void Console::cmdEnd() noexcept
         replyErr("no active transfer");
         return;
     }
-    const uint32_t fileCrc = txCrcState_ ^ 0xFFFFFFFFu;
+    const uint32_t fileCrc = txCrcState_;
     const bool sizeOk = (txReceived_ == txExpected_);
     const bool crcOk = (fileCrc == txExpectCrc_);
 
