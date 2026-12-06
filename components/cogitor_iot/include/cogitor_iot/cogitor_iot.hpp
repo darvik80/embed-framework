@@ -1,6 +1,7 @@
 #pragma once
 
 #include "embed_applet/modules.hpp"
+#include "cogitor_iot/iot_features.hpp"
 
 #include "cogitor_iot/credentials.hpp"
 #include "cogitor_iot/credential_store.hpp"
@@ -20,14 +21,18 @@
 #include "cogitor_iot/coap_transport.hpp"
 #endif
 #include "cogitor_iot/cogitor_iot_service.hpp"
-#if EMBED_APPLET_HAS_METRICS
+#if COGITOR_IOT_HAS_METRICS
 #include "cogitor_iot/metrics_telemetry_bridge.hpp"
 #endif
 #include "cogitor_iot/device_info_service.hpp"
-#if EMBED_APPLET_HAS_OTA
+#if COGITOR_IOT_HAS_OTA
 #include "cogitor_iot/ota_service.hpp"
 #endif
+#if COGITOR_IOT_HAS_NTP
 #include "cogitor_iot/ntp_service.hpp"
+#endif
+#if COGITOR_IOT_HAS_LOGS
 #include "cogitor_iot/log_service.hpp"
+#endif
 #include "cogitor_iot/applet_rpc.hpp"
 #include "cogitor_iot/iot_applet.hpp"

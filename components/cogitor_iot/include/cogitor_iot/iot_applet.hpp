@@ -11,8 +11,9 @@
 namespace cogitor::iot {
 
 /// Cloud client applet over the active transport.
-/// Gates NTP, log upload, and metrics publish/period. Always-on (`Role::Core`) —
-/// stop/destroy refused; toggle features via config-set.
+/// Gates compile-time features (COGITOR_IOT_HAS_*) at runtime via config.
+/// Always-on (`Role::Core`) — stop/destroy refused; toggle via config-set.
+/// Manifest `properties` lists only features built into the image.
 class IotApplet final : public embed::applet::Applet {
 public:
     const char* name() const override { return "iot"; }
@@ -36,6 +37,8 @@ private:
         int logLevel = 2; // INFO
         bool metricsEnabled = true;
         uint32_t metricsPeriodS = 10;
+        bool otaEnabled = true;
+        bool attrsEnabled = true;
     };
 
     embed::applet::State state_ = embed::applet::State::Stopped;

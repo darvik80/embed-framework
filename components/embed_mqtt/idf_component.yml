@@ -1,0 +1,5 @@
+dependencies:
+  idf:
+    version: '>=5.5'
+description: MQTT client service (MqttService + MqttCredentials) over esp-mqtt
+version: 1.0.0

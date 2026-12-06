@@ -1,6 +1,6 @@
 #pragma once
 
-#include "embed_core/mqtt_service.hpp"
+#include "embed_mqtt/mqtt_service.hpp"
 #include "esp_log.h"
 #include <string>
 #include <string_view>

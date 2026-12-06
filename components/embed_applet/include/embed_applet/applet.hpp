@@ -16,24 +16,39 @@ inline constexpr size_t kMaxConfigBytes = 2 * 1024;
 inline constexpr char kStorageBase[] = "/storage";
 inline constexpr char kAppsDir[] = "/storage/apps";
 
-enum class Kind : uint8_t { Builtin = 0 };
+enum class Kind : uint8_t { Builtin = 0, External = 1 };
 enum class State : uint8_t { Missing = 0, Stopped = 1, Running = 2, Failed = 3 };
 enum class Role : uint8_t { Normal = 0, Transport = 1, Core = 2 };
 
-[[nodiscard]] inline const char* kindName(Kind)
+[[nodiscard]] inline const char* kindName(Kind k)
 {
+    switch (k) {
+    case Kind::Builtin: return "builtin";
+    case Kind::External: return "external";
+    }
     return "builtin";
 }
 
+[[nodiscard]] inline const char* roleName(Role r)
+{
+    switch (r) {
+    case Role::Normal: return "normal";
+    case Role::Transport: return "transport";
+    case Role::Core: return "core";
+    }
+    return "normal";
+}
+
+/// Wire names: enabled/disabled/failed (internal enum stays Running/Stopped).
 [[nodiscard]] inline const char* stateName(State s)
 {
     switch (s) {
-    case State::Missing: return "missing";
-    case State::Stopped: return "stopped";
-    case State::Running: return "running";
+    case State::Missing: return "disabled"; // should not appear for builtins after bootstrap
+    case State::Stopped: return "disabled";
+    case State::Running: return "enabled";
     case State::Failed: return "failed";
     }
-    return "missing";
+    return "disabled";
 }
 
 [[nodiscard]] bool isValidName(std::string_view name);
@@ -48,8 +63,12 @@ public:
     [[nodiscard]] virtual Role role() const { return Role::Normal; }
     [[nodiscard]] virtual State state() const = 0;
     [[nodiscard]] virtual size_t ramBytes() const = 0;
-    [[nodiscard]] virtual uint8_t refs() const { return 0; }
+    [[nodiscard]] virtual uint8_t refs() const { return refs_; }
     [[nodiscard]] virtual const char* version() const = 0;
+
+    /// Soft dependency: must be Running before this applet can start.
+    /// Runtime bumps `dependsOn()->refs` while this applet is Running.
+    [[nodiscard]] virtual const char* dependsOn() const { return nullptr; }
 
     virtual esp_err_t start() = 0;
     virtual esp_err_t stop() = 0;
@@ -59,13 +78,30 @@ public:
     virtual esp_err_t setConfig(std::string_view /*json*/) { return ESP_ERR_NOT_SUPPORTED; }
 
     [[nodiscard]] virtual const char* failReason() const { return ""; }
+
+    void addRef()
+    {
+        if (refs_ < 255) {
+            ++refs_;
+        }
+    }
+    void releaseRef()
+    {
+        if (refs_ > 0) {
+            --refs_;
+        }
+    }
+
+private:
+    uint8_t refs_ = 0;
 };
 
-/// Factory for builtin applets (create/destroy).
+/// Factory for applets (instances materialised at bootstrap for builtins).
 class Factory {
 public:
     virtual ~Factory() = default;
     [[nodiscard]] virtual const char* name() const = 0;
+    [[nodiscard]] virtual Kind kind() const { return Kind::Builtin; }
     [[nodiscard]] virtual Role role() const { return Role::Normal; }
     [[nodiscard]] virtual const char* version() const { return "1.0.0"; }
     [[nodiscard]] virtual std::unique_ptr<Applet> create() = 0;

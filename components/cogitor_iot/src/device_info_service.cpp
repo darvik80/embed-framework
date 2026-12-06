@@ -53,16 +53,22 @@ void DeviceInfo::start()
         return;
     }
     connectedSlot_.connect(iot_->onConnected);
+#if COGITOR_IOT_HAS_ATTRS
     attrUpdateSlot_.connect(iot_->onAttributeUpdate);
     attrResponseSlot_.connect(iot_->onAttributeResponse);
-    ESP_LOGI(TAG, "Will report/request attributes on MQTT connect");
+    ESP_LOGI(TAG, "Will report attrs; desired sync=%d", desiredEnabled_ ? 1 : 0);
+#else
+    ESP_LOGI(TAG, "Will report attrs (desired sync not built)");
+#endif
 }
 
 void DeviceInfo::stop()
 {
     connectedSlot_.disconnect();
+#if COGITOR_IOT_HAS_ATTRS
     attrUpdateSlot_.disconnect();
     attrResponseSlot_.disconnect();
+#endif
     iot_ = nullptr;
 }
 
@@ -117,23 +123,38 @@ void DeviceInfo::onConnected(const IotConnected&, void* ctx)
 
     publishReported(self->iot_);
 
+#if COGITOR_IOT_HAS_ATTRS
+    if (!self->desiredEnabled_) {
+        ESP_LOGI(TAG, "desired sync skipped (attrsEnabled=false)");
+        return;
+    }
     AttributeRequestBuilder req;
     req.desiredAll();
     std::string reqId;
     const int msgId = self->iot_->requestAttributes(req, reqId, 1);
     ESP_LOGI(TAG, "desired request msg_id=%d id=%s",
              msgId, reqId.c_str());
+#endif
 }
 
-void DeviceInfo::onAttrUpdate(const AttributeUpdate& upd, void* /*ctx*/)
+#if COGITOR_IOT_HAS_ATTRS
+void DeviceInfo::onAttrUpdate(const AttributeUpdate& upd, void* ctx)
 {
+    auto* self = static_cast<DeviceInfo*>(ctx);
+    if (!self->desiredEnabled_) {
+        return;
+    }
     auto parsed = parseAttributeUpdate(
         std::string_view(upd.payload.c_str(), upd.payload.size()));
     ESP_LOGI(TAG, "desired update: %s", parsed.desiredJson.c_str());
 }
 
-void DeviceInfo::onAttrResponse(const AttributeResponse& res, void* /*ctx*/)
+void DeviceInfo::onAttrResponse(const AttributeResponse& res, void* ctx)
 {
+    auto* self = static_cast<DeviceInfo*>(ctx);
+    if (!self->desiredEnabled_) {
+        return;
+    }
     auto parsed = parseAttributeResponse(
         std::string_view(res.payload.c_str(), res.payload.size()));
     ESP_LOGI(TAG, "attr response id=%s reported=%s desired=%s",
@@ -141,5 +162,6 @@ void DeviceInfo::onAttrResponse(const AttributeResponse& res, void* /*ctx*/)
              parsed.reportedJson.c_str(),
              parsed.desiredJson.c_str());
 }
+#endif
 
 } // namespace cogitor::iot

@@ -1,6 +1,7 @@
 set(MAIN_REQUIRES
     embed
     embed_core
+    embed_mqtt
     embed_extra
     cogitor_iot
     embed_applet

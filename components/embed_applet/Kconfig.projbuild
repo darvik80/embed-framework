@@ -15,20 +15,6 @@ menu "Embed Applets"
             Compile CoAP transport applet, CoapTransport, and link embed_coap /
             libcoap. When disabled, CoAP is absent from the image and RPC.
 
-    config EMBED_APPLET_METRICS
-        bool "Builtin applet: metrics"
-        default y
-        help
-            Metrics applet + MetricsTelemetryBridge. Disable to save RAM/flash
-            when the device does not publish system metrics.
-
-    config EMBED_APPLET_OTA
-        bool "Builtin applet: OTA"
-        default y
-        help
-            OTA applet + Cogitor OtaService. Disable on devices that never
-            receive firmware updates over the cloud path.
-
     config EMBED_APPLET_UART
         bool "Builtin applet: UART console"
         default y

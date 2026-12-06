@@ -2,7 +2,7 @@
 
 #include "embed/service.hpp"
 #include "embed/slot.hpp"
-#include "embed_core/mqtt_service.hpp"
+#include "embed_mqtt/mqtt_service.hpp"
 #include "alicloud_iot/alicloud_module.hpp"
 #include "alicloud_iot/things_module.hpp"
 #include "alicloud_iot/ota_module.hpp"

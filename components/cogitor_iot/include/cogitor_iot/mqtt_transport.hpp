@@ -5,7 +5,7 @@
 #include "cogitor_iot/topics.hpp"
 
 #include "embed/embed.hpp"
-#include "embed_core/mqtt_service.hpp"
+#include "embed_mqtt/mqtt_service.hpp"
 
 #include <string>
 #include <string_view>

@@ -136,17 +136,20 @@ const char* Runtime::activeTransport() const
     return compiledTransport_;
 }
 
-OpResult Runtime::create(std::string_view name)
+OpResult Runtime::create(std::string_view name, bool fromRpc)
 {
     if (!isValidName(name)) {
         return {400, "invalid name", {}};
     }
-    if (find(name)) {
-        return {409, "already exists", {}};
-    }
     Factory* f = findFactory(name);
     if (!f) {
-        return {404, "unknown builtin", {}};
+        return {404, "unknown applet", {}};
+    }
+    if (fromRpc && f->kind() == Kind::Builtin) {
+        return {400, "builtin always present", {}};
+    }
+    if (find(name)) {
+        return {409, "already exists", {}};
     }
     if (slotCount_ >= kMaxInstances) {
         return {409, "out of memory", {}};
@@ -188,8 +191,8 @@ OpResult Runtime::destroy(std::string_view name)
         return {404, "not installed", {}};
     }
     Applet* a = slots_[static_cast<size_t>(idx)].applet.get();
-    if (a->kind() != Kind::Builtin) {
-        return {400, "destroy only builtin", {}};
+    if (a->kind() == Kind::Builtin) {
+        return {400, "builtin always present", {}};
     }
     if (a->role() == Role::Transport && a->state() == State::Running) {
         return {409, "transport applet", {}};
@@ -198,7 +201,7 @@ OpResult Runtime::destroy(std::string_view name)
         return {409, "always on", {}};
     }
     if (a->state() == State::Running) {
-        return {409, "stop applet before destroy", {}};
+        return {409, "disable applet before destroy", {}};
     }
     return erase(name);
 }
@@ -225,12 +228,22 @@ OpResult Runtime::start(std::string_view name)
         }
         return {409, "use transport.set", {}};
     }
+    Applet* dep = nullptr;
+    if (const char* depName = a->dependsOn(); depName && depName[0]) {
+        dep = find(depName);
+        if (!dep || dep->state() != State::Running) {
+            return {409, "dependency not running", {}};
+        }
+    }
     const esp_err_t err = a->start();
     if (err == ESP_ERR_NO_MEM) {
         return {409, "out of memory", {}};
     }
     if (err != ESP_OK) {
         return {409, a->failReason()[0] ? a->failReason() : esp_err_to_name(err), {}};
+    }
+    if (dep) {
+        dep->addRef();
     }
     persistAutostart();
     notifyChanged();
@@ -255,9 +268,15 @@ OpResult Runtime::stop(std::string_view name)
     if (a->state() != State::Running && a->state() != State::Failed) {
         return {0, "ok", {}};
     }
+    const char* depName = a->dependsOn();
     const esp_err_t err = a->stop();
     if (err != ESP_OK) {
         return {500, esp_err_to_name(err), {}};
+    }
+    if (depName && depName[0]) {
+        if (Applet* dep = find(depName)) {
+            dep->releaseRef();
+        }
     }
     persistAutostart();
     notifyChanged();
@@ -412,7 +431,7 @@ void Runtime::bootstrap(const char* compiledTransport)
         }
     }
 
-    // Auto-create non-transport builtins that are typically always present.
+    // Auto-create non-transport builtins; start deps first (dependsOn).
     for (size_t i = 0; i < factoryCount_; ++i) {
         auto* f = factories_[i].get();
         if (!f || f->role() == Role::Transport) {
@@ -421,7 +440,26 @@ void Runtime::bootstrap(const char* compiledTransport)
         if (!find(f->name())) {
             (void)create(f->name());
         }
-        (void)start(f->name());
+    }
+    for (size_t pass = 0; pass < 2; ++pass) {
+        for (size_t i = 0; i < factoryCount_; ++i) {
+            auto* f = factories_[i].get();
+            if (!f || f->role() == Role::Transport) {
+                continue;
+            }
+            Applet* a = find(f->name());
+            if (!a) {
+                continue;
+            }
+            const bool hasDep = a->dependsOn() && a->dependsOn()[0];
+            if (pass == 0 && hasDep) {
+                continue;
+            }
+            if (pass == 1 && !hasDep) {
+                continue;
+            }
+            (void)start(f->name());
+        }
     }
 
     loadAutostart();
@@ -433,7 +471,6 @@ std::string Runtime::listJson() const
     cJSON* root = cJSON_CreateObject();
     cJSON* arr = cJSON_AddArrayToObject(root, "applets");
 
-    // Instances
     for (size_t i = 0; i < slotCount_; ++i) {
         auto* a = slots_[i].applet.get();
         if (!a) {
@@ -442,26 +479,11 @@ std::string Runtime::listJson() const
         cJSON* item = cJSON_CreateObject();
         cJSON_AddStringToObject(item, "name", a->name());
         cJSON_AddStringToObject(item, "kind", kindName(a->kind()));
+        cJSON_AddStringToObject(item, "role", roleName(a->role()));
         cJSON_AddStringToObject(item, "state", stateName(a->state()));
         cJSON_AddNumberToObject(item, "ram", static_cast<double>(a->ramBytes()));
         cJSON_AddNumberToObject(item, "refs", a->refs());
         cJSON_AddStringToObject(item, "version", a->version());
-        cJSON_AddItemToArray(arr, item);
-    }
-
-    // Missing factories
-    for (size_t i = 0; i < factoryCount_; ++i) {
-        auto* f = factories_[i].get();
-        if (!f || find(f->name())) {
-            continue;
-        }
-        cJSON* item = cJSON_CreateObject();
-        cJSON_AddStringToObject(item, "name", f->name());
-        cJSON_AddStringToObject(item, "kind", "builtin");
-        cJSON_AddStringToObject(item, "state", "missing");
-        cJSON_AddNumberToObject(item, "ram", 0);
-        cJSON_AddNumberToObject(item, "refs", 0);
-        cJSON_AddStringToObject(item, "version", f->version());
         cJSON_AddItemToArray(arr, item);
     }
 
@@ -482,13 +504,6 @@ std::string Runtime::statusJson() const
             continue;
         }
         cJSON_AddStringToObject(apps, a->name(), stateName(a->state()));
-    }
-    for (size_t i = 0; i < factoryCount_; ++i) {
-        auto* f = factories_[i].get();
-        if (!f || find(f->name())) {
-            continue;
-        }
-        cJSON_AddStringToObject(apps, f->name(), "missing");
     }
     char* printed = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
@@ -536,17 +551,11 @@ std::string Runtime::featuresReportedJson() const
 {
     cJSON* arr = cJSON_CreateArray();
     cJSON_AddItemToArray(arr, cJSON_CreateString("applets"));
-#if EMBED_APPLET_HAS_MQTT
-    cJSON_AddItemToArray(arr, cJSON_CreateString("transport-mqtt"));
-#endif
-#if EMBED_APPLET_HAS_COAP
-    cJSON_AddItemToArray(arr, cJSON_CreateString("transport-coap"));
+#if EMBED_APPLET_HAS_RPC
+    cJSON_AddItemToArray(arr, cJSON_CreateString("rpc"));
 #endif
 #if EMBED_APPLET_HAS_UART
     cJSON_AddItemToArray(arr, cJSON_CreateString("uart"));
-#endif
-#if EMBED_APPLET_HAS_RPC
-    cJSON_AddItemToArray(arr, cJSON_CreateString("cmd"));
 #endif
     char* printed = cJSON_PrintUnformatted(arr);
     cJSON_Delete(arr);

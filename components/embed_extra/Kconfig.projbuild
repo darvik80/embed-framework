@@ -75,4 +75,12 @@ menu "Embed Extra — LED strip (WS2812)"
         range 1 255
         default 32
 
+    config EMBED_APPLET_GARLAND
+        bool "Builtin applet: LED garland (effects)"
+        depends on EMBED_LED_STRIP
+        default y
+        help
+            On-device LED effects (led-garland plugin config). Depends on the
+            led applet; drives strips via LedStripService.
+
 endmenu

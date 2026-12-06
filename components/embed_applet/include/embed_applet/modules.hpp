@@ -3,8 +3,10 @@
 #include "sdkconfig.h"
 
 /// Compile-time applet / transport module flags (menuconfig → Embed Applets).
-/// Disabled modules must not register factories, appear in reported.features /
-/// apps / transport.available, or be selectable via transport.set.
+/// Disabled modules must not register factories, appear in reported.apps /
+/// transport.available, or be selectable via transport.set.
+/// reported.features = applets + optional rpc/uart (transports only in transport{}).
+/// Cloud features of the `iot` applet live in cogitor_iot/iot_features.hpp.
 
 #if defined(CONFIG_EMBED_APPLET_MQTT) && CONFIG_EMBED_APPLET_MQTT
 #define EMBED_APPLET_HAS_MQTT 1
@@ -16,18 +18,6 @@
 #define EMBED_APPLET_HAS_COAP 1
 #else
 #define EMBED_APPLET_HAS_COAP 0
-#endif
-
-#if defined(CONFIG_EMBED_APPLET_METRICS) && CONFIG_EMBED_APPLET_METRICS
-#define EMBED_APPLET_HAS_METRICS 1
-#else
-#define EMBED_APPLET_HAS_METRICS 0
-#endif
-
-#if defined(CONFIG_EMBED_APPLET_OTA) && CONFIG_EMBED_APPLET_OTA
-#define EMBED_APPLET_HAS_OTA 1
-#else
-#define EMBED_APPLET_HAS_OTA 0
 #endif
 
 #if defined(CONFIG_EMBED_APPLET_UART) && CONFIG_EMBED_APPLET_UART

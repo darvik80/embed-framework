@@ -1,15 +1,29 @@
 #include "cogitor_iot/iot_applet.hpp"
-#include "cogitor_iot/log_service.hpp"
-#include "cogitor_iot/metrics_telemetry_bridge.hpp"
-#include "cogitor_iot/ntp_service.hpp"
 
 #include "embed/registry.hpp"
-#include "embed_core/metrics_service.hpp"
+#include "cogitor_iot/iot_features.hpp"
 #include "embed_core/nvs_store.hpp"
 
 #include "cJSON.h"
 #include "esp_log.h"
 #include "sdkconfig.h"
+
+#if COGITOR_IOT_HAS_NTP
+#include "cogitor_iot/ntp_service.hpp"
+#endif
+#if COGITOR_IOT_HAS_LOGS
+#include "cogitor_iot/log_service.hpp"
+#endif
+#if COGITOR_IOT_HAS_METRICS
+#include "cogitor_iot/metrics_telemetry_bridge.hpp"
+#include "embed_core/metrics_service.hpp"
+#endif
+#if COGITOR_IOT_HAS_OTA
+#include "cogitor_iot/ota_service.hpp"
+#endif
+#if COGITOR_IOT_HAS_ATTRS
+#include "cogitor_iot/device_info_service.hpp"
+#endif
 
 #include <cstdio>
 #include <cstring>
@@ -22,6 +36,7 @@ static constexpr char kNvsKey[] = "iot_cfg";
 
 namespace {
 
+#if COGITOR_IOT_HAS_METRICS
 uint32_t defaultMetricsPeriodS()
 {
 #if defined(CONFIG_EMBED_METRICS_INTERVAL_MS)
@@ -31,6 +46,38 @@ uint32_t defaultMetricsPeriodS()
 #else
     return 10;
 #endif
+}
+#endif
+
+/// Append `"key":value` (or `, "key":value`) into buf; returns false on overflow.
+bool appendField(char* buf, size_t cap, size_t& len, const char* key, const char* valueJson)
+{
+    const int n = std::snprintf(buf + len, cap > len ? cap - len : 0, "%s\"%s\":%s",
+                                len > 1 ? "," : "", key, valueJson);
+    if (n < 0 || static_cast<size_t>(n) >= (cap > len ? cap - len : 0)) {
+        return false;
+    }
+    len += static_cast<size_t>(n);
+    return true;
+}
+
+bool appendBool(char* buf, size_t cap, size_t& len, const char* key, bool v)
+{
+    return appendField(buf, cap, len, key, v ? "true" : "false");
+}
+
+bool appendStr(char* buf, size_t cap, size_t& len, const char* key, const char* s)
+{
+    char tmp[48];
+    std::snprintf(tmp, sizeof(tmp), "\"%s\"", s);
+    return appendField(buf, cap, len, key, tmp);
+}
+
+bool appendU32(char* buf, size_t cap, size_t& len, const char* key, uint32_t v)
+{
+    char tmp[16];
+    std::snprintf(tmp, sizeof(tmp), "%lu", static_cast<unsigned long>(v));
+    return appendField(buf, cap, len, key, tmp);
 }
 
 } // namespace
@@ -74,10 +121,12 @@ bool IotApplet::parseLevel(std::string_view s, int& out)
 
 void IotApplet::loadConfig()
 {
+#if COGITOR_IOT_HAS_METRICS
     cfg_.metricsPeriodS = defaultMetricsPeriodS();
+#endif
 
     embed::NvsStore nvs;
-    char buf[192]{};
+    char buf[256]{};
     if (nvs.open(kNvsNs, NVS_READONLY) != ESP_OK) {
         return;
     }
@@ -91,9 +140,12 @@ void IotApplet::loadConfig()
     if (!root) {
         return;
     }
+#if COGITOR_IOT_HAS_NTP
     if (const cJSON* ntp = cJSON_GetObjectItem(root, "ntpEnabled"); cJSON_IsBool(ntp)) {
         cfg_.ntpEnabled = cJSON_IsTrue(ntp);
     }
+#endif
+#if COGITOR_IOT_HAS_LOGS
     if (const cJSON* logs = cJSON_GetObjectItem(root, "logsEnabled"); cJSON_IsBool(logs)) {
         cfg_.logsEnabled = cJSON_IsTrue(logs);
     }
@@ -104,6 +156,8 @@ void IotApplet::loadConfig()
             cfg_.logLevel = v;
         }
     }
+#endif
+#if COGITOR_IOT_HAS_METRICS
     if (const cJSON* m = cJSON_GetObjectItem(root, "metricsEnabled"); cJSON_IsBool(m)) {
         cfg_.metricsEnabled = cJSON_IsTrue(m);
     }
@@ -113,18 +167,58 @@ void IotApplet::loadConfig()
             cfg_.metricsPeriodS = static_cast<uint32_t>(v);
         }
     }
+#endif
+#if COGITOR_IOT_HAS_OTA
+    if (const cJSON* ota = cJSON_GetObjectItem(root, "otaEnabled"); cJSON_IsBool(ota)) {
+        cfg_.otaEnabled = cJSON_IsTrue(ota);
+    }
+#endif
+#if COGITOR_IOT_HAS_ATTRS
+    if (const cJSON* attrs = cJSON_GetObjectItem(root, "attrsEnabled"); cJSON_IsBool(attrs)) {
+        cfg_.attrsEnabled = cJSON_IsTrue(attrs);
+    }
+#endif
     cJSON_Delete(root);
 }
 
 esp_err_t IotApplet::saveConfig() const
 {
-    char buf[192];
-    std::snprintf(buf, sizeof(buf),
-                  "{\"ntpEnabled\":%s,\"logsEnabled\":%s,\"logLevel\":\"%s\","
-                  "\"metricsEnabled\":%s,\"metricsPeriodS\":%lu}",
-                  cfg_.ntpEnabled ? "true" : "false", cfg_.logsEnabled ? "true" : "false",
-                  levelName(cfg_.logLevel), cfg_.metricsEnabled ? "true" : "false",
-                  static_cast<unsigned long>(cfg_.metricsPeriodS));
+    char buf[320];
+    size_t len = 0;
+    buf[len++] = '{';
+    buf[len] = '\0';
+#if COGITOR_IOT_HAS_NTP
+    if (!appendBool(buf, sizeof(buf), len, "ntpEnabled", cfg_.ntpEnabled)) {
+        return ESP_ERR_NO_MEM;
+    }
+#endif
+#if COGITOR_IOT_HAS_LOGS
+    if (!appendBool(buf, sizeof(buf), len, "logsEnabled", cfg_.logsEnabled) ||
+        !appendStr(buf, sizeof(buf), len, "logLevel", levelName(cfg_.logLevel))) {
+        return ESP_ERR_NO_MEM;
+    }
+#endif
+#if COGITOR_IOT_HAS_METRICS
+    if (!appendBool(buf, sizeof(buf), len, "metricsEnabled", cfg_.metricsEnabled) ||
+        !appendU32(buf, sizeof(buf), len, "metricsPeriodS", cfg_.metricsPeriodS)) {
+        return ESP_ERR_NO_MEM;
+    }
+#endif
+#if COGITOR_IOT_HAS_OTA
+    if (!appendBool(buf, sizeof(buf), len, "otaEnabled", cfg_.otaEnabled)) {
+        return ESP_ERR_NO_MEM;
+    }
+#endif
+#if COGITOR_IOT_HAS_ATTRS
+    if (!appendBool(buf, sizeof(buf), len, "attrsEnabled", cfg_.attrsEnabled)) {
+        return ESP_ERR_NO_MEM;
+    }
+#endif
+    if (len + 2 > sizeof(buf)) {
+        return ESP_ERR_NO_MEM;
+    }
+    buf[len++] = '}';
+    buf[len] = '\0';
 
     embed::NvsStore nvs;
     esp_err_t err = nvs.open(kNvsNs, NVS_READWRITE);
@@ -144,13 +238,18 @@ void IotApplet::applyConfig() const
     const bool running = state_ == embed::applet::State::Running;
     auto& reg = embed::ServiceRegistry::instance();
 
+#if COGITOR_IOT_HAS_NTP
     if (auto* ntp = reg.getService<NtpService>()) {
         ntp->setEnabled(running && cfg_.ntpEnabled);
     }
+#endif
+#if COGITOR_IOT_HAS_LOGS
     if (auto* log = reg.getService<LogService>()) {
         log->setUploadEnabled(running && cfg_.logsEnabled);
         log->setMinLevel(cfg_.logLevel);
     }
+#endif
+#if COGITOR_IOT_HAS_METRICS
     if (auto* metrics = reg.getService<embed::MetricsService>()) {
         metrics->setIntervalMs(cfg_.metricsPeriodS * 1000u);
         metrics->setCollectEnabled(running && cfg_.metricsEnabled);
@@ -158,6 +257,17 @@ void IotApplet::applyConfig() const
     if (auto* bridge = reg.getService<MetricsTelemetryBridge>()) {
         bridge->setPublishEnabled(running && cfg_.metricsEnabled);
     }
+#endif
+#if COGITOR_IOT_HAS_OTA
+    if (auto* ota = reg.getService<OtaService>()) {
+        ota->setEnabled(running && cfg_.otaEnabled);
+    }
+#endif
+#if COGITOR_IOT_HAS_ATTRS
+    if (auto* info = reg.getService<DeviceInfo>()) {
+        info->setDesiredEnabled(running && cfg_.attrsEnabled);
+    }
+#endif
 }
 
 esp_err_t IotApplet::start()
@@ -168,9 +278,44 @@ esp_err_t IotApplet::start()
     loadConfig();
     state_ = embed::applet::State::Running;
     applyConfig();
-    ESP_LOGI(TAG, "started ntp=%d logs=%d level=%s metrics=%d period=%lus",
-             cfg_.ntpEnabled ? 1 : 0, cfg_.logsEnabled ? 1 : 0, levelName(cfg_.logLevel),
-             cfg_.metricsEnabled ? 1 : 0, static_cast<unsigned long>(cfg_.metricsPeriodS));
+    ESP_LOGI(TAG,
+             "started"
+#if COGITOR_IOT_HAS_NTP
+             " ntp=%d"
+#endif
+#if COGITOR_IOT_HAS_LOGS
+             " logs=%d level=%s"
+#endif
+#if COGITOR_IOT_HAS_METRICS
+             " metrics=%d period=%lus"
+#endif
+#if COGITOR_IOT_HAS_OTA
+             " ota=%d"
+#endif
+#if COGITOR_IOT_HAS_ATTRS
+             " attrs=%d"
+#endif
+#if COGITOR_IOT_HAS_NTP
+             ,
+             cfg_.ntpEnabled ? 1 : 0
+#endif
+#if COGITOR_IOT_HAS_LOGS
+             ,
+             cfg_.logsEnabled ? 1 : 0, levelName(cfg_.logLevel)
+#endif
+#if COGITOR_IOT_HAS_METRICS
+             ,
+             cfg_.metricsEnabled ? 1 : 0, static_cast<unsigned long>(cfg_.metricsPeriodS)
+#endif
+#if COGITOR_IOT_HAS_OTA
+             ,
+             cfg_.otaEnabled ? 1 : 0
+#endif
+#if COGITOR_IOT_HAS_ATTRS
+             ,
+             cfg_.attrsEnabled ? 1 : 0
+#endif
+    );
     return ESP_OK;
 }
 
@@ -178,23 +323,72 @@ esp_err_t IotApplet::stop()
 {
     state_ = embed::applet::State::Stopped;
     applyConfig();
-    ESP_LOGI(TAG, "stopped (ntp/logs/metrics paused)");
+    ESP_LOGI(TAG, "stopped (compiled iot features paused)");
     return ESP_OK;
 }
 
 std::string IotApplet::manifestJson() const
 {
-    return "{\"kind\":\"builtin\",\"title\":\"Cogitor IoT Client\",\"abi\":1,"
-           "\"description\":\"Cloud features over the active transport: NTP, logs, metrics\","
-           "\"properties\":["
-           "{\"key\":\"ntpEnabled\",\"type\":\"boolean\",\"label\":\"Sync NTP\",\"default\":true},"
-           "{\"key\":\"logsEnabled\",\"type\":\"boolean\",\"label\":\"Upload logs\",\"default\":true},"
-           "{\"key\":\"logLevel\",\"type\":\"enum\",\"label\":\"Log level\","
-           "\"values\":[\"error\",\"warn\",\"info\",\"debug\",\"verbose\"],\"default\":\"info\"},"
-           "{\"key\":\"metricsEnabled\",\"type\":\"boolean\",\"label\":\"Publish metrics\",\"default\":true},"
-           "{\"key\":\"metricsPeriodS\",\"type\":\"number\",\"label\":\"Metrics period (s)\","
-           "\"min\":1,\"max\":3600,\"default\":10}"
-           "]}";
+    // properties[] only for features compiled into the image.
+    char props[896];
+    size_t len = 0;
+    props[len++] = '[';
+    props[len] = '\0';
+
+    auto addProp = [&](const char* jsonObj) -> bool {
+        const int n = std::snprintf(props + len, sizeof(props) > len ? sizeof(props) - len : 0,
+                                    "%s%s", len > 1 ? "," : "", jsonObj);
+        if (n < 0 || static_cast<size_t>(n) >= (sizeof(props) > len ? sizeof(props) - len : 0)) {
+            return false;
+        }
+        len += static_cast<size_t>(n);
+        return true;
+    };
+
+#if COGITOR_IOT_HAS_NTP
+    if (!addProp("{\"key\":\"ntpEnabled\",\"type\":\"boolean\",\"label\":\"Sync NTP\",\"default\":true}")) {
+        return "{}";
+    }
+#endif
+#if COGITOR_IOT_HAS_LOGS
+    if (!addProp("{\"key\":\"logsEnabled\",\"type\":\"boolean\",\"label\":\"Upload logs\",\"default\":true}") ||
+        !addProp("{\"key\":\"logLevel\",\"type\":\"enum\",\"label\":\"Log level\","
+                 "\"values\":[\"error\",\"warn\",\"info\",\"debug\",\"verbose\"],\"default\":\"info\"}")) {
+        return "{}";
+    }
+#endif
+#if COGITOR_IOT_HAS_METRICS
+    if (!addProp("{\"key\":\"metricsEnabled\",\"type\":\"boolean\",\"label\":\"Publish metrics\",\"default\":true}") ||
+        !addProp("{\"key\":\"metricsPeriodS\",\"type\":\"number\",\"label\":\"Metrics period (s)\","
+                 "\"min\":1,\"max\":3600,\"default\":10}")) {
+        return "{}";
+    }
+#endif
+#if COGITOR_IOT_HAS_OTA
+    if (!addProp("{\"key\":\"otaEnabled\",\"type\":\"boolean\",\"label\":\"Accept OTA\",\"default\":true}")) {
+        return "{}";
+    }
+#endif
+#if COGITOR_IOT_HAS_ATTRS
+    if (!addProp("{\"key\":\"attrsEnabled\",\"type\":\"boolean\","
+                 "\"label\":\"Desired attributes\",\"default\":true}")) {
+        return "{}";
+    }
+#endif
+
+    if (len + 2 > sizeof(props)) {
+        return "{}";
+    }
+    props[len++] = ']';
+    props[len] = '\0';
+
+    char out[1280];
+    std::snprintf(out, sizeof(out),
+                  "{\"kind\":\"builtin\",\"title\":\"Cogitor IoT Client\",\"abi\":1,"
+                  "\"description\":\"Cloud features gated by compile-time + config\","
+                  "\"properties\":%s}",
+                  props);
+    return out;
 }
 
 std::string IotApplet::configJson() const
@@ -202,13 +396,18 @@ std::string IotApplet::configJson() const
     Config c = cfg_;
     if (state_ == embed::applet::State::Running) {
         auto& reg = embed::ServiceRegistry::instance();
+#if COGITOR_IOT_HAS_NTP
         if (auto* ntp = reg.getService<NtpService>()) {
             c.ntpEnabled = ntp->enabled();
         }
+#endif
+#if COGITOR_IOT_HAS_LOGS
         if (auto* log = reg.getService<LogService>()) {
             c.logsEnabled = log->uploadEnabled();
             c.logLevel = log->minLevel();
         }
+#endif
+#if COGITOR_IOT_HAS_METRICS
         if (auto* metrics = reg.getService<embed::MetricsService>()) {
             c.metricsEnabled = metrics->collectEnabled();
             c.metricsPeriodS = metrics->intervalMs() / 1000u;
@@ -216,14 +415,44 @@ std::string IotApplet::configJson() const
                 c.metricsPeriodS = 1;
             }
         }
+#endif
+#if COGITOR_IOT_HAS_OTA
+        if (auto* ota = reg.getService<OtaService>()) {
+            c.otaEnabled = ota->enabled();
+        }
+#endif
+#if COGITOR_IOT_HAS_ATTRS
+        if (auto* info = reg.getService<DeviceInfo>()) {
+            c.attrsEnabled = info->desiredEnabled();
+        }
+#endif
     }
-    char buf[192];
-    std::snprintf(buf, sizeof(buf),
-                  "{\"ntpEnabled\":%s,\"logsEnabled\":%s,\"logLevel\":\"%s\","
-                  "\"metricsEnabled\":%s,\"metricsPeriodS\":%lu}",
-                  c.ntpEnabled ? "true" : "false", c.logsEnabled ? "true" : "false",
-                  levelName(c.logLevel), c.metricsEnabled ? "true" : "false",
-                  static_cast<unsigned long>(c.metricsPeriodS));
+
+    char buf[320];
+    size_t len = 0;
+    buf[len++] = '{';
+    buf[len] = '\0';
+#if COGITOR_IOT_HAS_NTP
+    appendBool(buf, sizeof(buf), len, "ntpEnabled", c.ntpEnabled);
+#endif
+#if COGITOR_IOT_HAS_LOGS
+    appendBool(buf, sizeof(buf), len, "logsEnabled", c.logsEnabled);
+    appendStr(buf, sizeof(buf), len, "logLevel", levelName(c.logLevel));
+#endif
+#if COGITOR_IOT_HAS_METRICS
+    appendBool(buf, sizeof(buf), len, "metricsEnabled", c.metricsEnabled);
+    appendU32(buf, sizeof(buf), len, "metricsPeriodS", c.metricsPeriodS);
+#endif
+#if COGITOR_IOT_HAS_OTA
+    appendBool(buf, sizeof(buf), len, "otaEnabled", c.otaEnabled);
+#endif
+#if COGITOR_IOT_HAS_ATTRS
+    appendBool(buf, sizeof(buf), len, "attrsEnabled", c.attrsEnabled);
+#endif
+    if (len + 2 <= sizeof(buf)) {
+        buf[len++] = '}';
+        buf[len] = '\0';
+    }
     return buf;
 }
 
@@ -249,40 +478,89 @@ esp_err_t IotApplet::setConfig(std::string_view json)
             continue;
         }
         if (std::strcmp(it->string, "ntpEnabled") == 0) {
+#if COGITOR_IOT_HAS_NTP
             if (!cJSON_IsBool(it)) {
                 cJSON_Delete(root);
                 return ESP_ERR_INVALID_ARG;
             }
             next.ntpEnabled = cJSON_IsTrue(it);
             any = true;
+#else
+            cJSON_Delete(root);
+            return ESP_ERR_NOT_SUPPORTED;
+#endif
         } else if (std::strcmp(it->string, "logsEnabled") == 0) {
+#if COGITOR_IOT_HAS_LOGS
             if (!cJSON_IsBool(it)) {
                 cJSON_Delete(root);
                 return ESP_ERR_INVALID_ARG;
             }
             next.logsEnabled = cJSON_IsTrue(it);
             any = true;
+#else
+            cJSON_Delete(root);
+            return ESP_ERR_NOT_SUPPORTED;
+#endif
         } else if (std::strcmp(it->string, "logLevel") == 0) {
+#if COGITOR_IOT_HAS_LOGS
             if (!cJSON_IsString(it) || !it->valuestring ||
                 !parseLevel(it->valuestring, next.logLevel)) {
                 cJSON_Delete(root);
                 return ESP_ERR_INVALID_ARG;
             }
             any = true;
+#else
+            cJSON_Delete(root);
+            return ESP_ERR_NOT_SUPPORTED;
+#endif
         } else if (std::strcmp(it->string, "metricsEnabled") == 0) {
+#if COGITOR_IOT_HAS_METRICS
             if (!cJSON_IsBool(it)) {
                 cJSON_Delete(root);
                 return ESP_ERR_INVALID_ARG;
             }
             next.metricsEnabled = cJSON_IsTrue(it);
             any = true;
+#else
+            cJSON_Delete(root);
+            return ESP_ERR_NOT_SUPPORTED;
+#endif
         } else if (std::strcmp(it->string, "metricsPeriodS") == 0) {
+#if COGITOR_IOT_HAS_METRICS
             if (!cJSON_IsNumber(it) || it->valueint < 1 || it->valueint > 3600) {
                 cJSON_Delete(root);
                 return ESP_ERR_INVALID_ARG;
             }
             next.metricsPeriodS = static_cast<uint32_t>(it->valueint);
             any = true;
+#else
+            cJSON_Delete(root);
+            return ESP_ERR_NOT_SUPPORTED;
+#endif
+        } else if (std::strcmp(it->string, "otaEnabled") == 0) {
+#if COGITOR_IOT_HAS_OTA
+            if (!cJSON_IsBool(it)) {
+                cJSON_Delete(root);
+                return ESP_ERR_INVALID_ARG;
+            }
+            next.otaEnabled = cJSON_IsTrue(it);
+            any = true;
+#else
+            cJSON_Delete(root);
+            return ESP_ERR_NOT_SUPPORTED;
+#endif
+        } else if (std::strcmp(it->string, "attrsEnabled") == 0) {
+#if COGITOR_IOT_HAS_ATTRS
+            if (!cJSON_IsBool(it)) {
+                cJSON_Delete(root);
+                return ESP_ERR_INVALID_ARG;
+            }
+            next.attrsEnabled = cJSON_IsTrue(it);
+            any = true;
+#else
+            cJSON_Delete(root);
+            return ESP_ERR_NOT_SUPPORTED;
+#endif
         } else {
             cJSON_Delete(root);
             return ESP_ERR_NOT_SUPPORTED;
@@ -299,9 +577,7 @@ esp_err_t IotApplet::setConfig(std::string_view json)
         return err;
     }
     applyConfig();
-    ESP_LOGI(TAG, "config ntp=%d logs=%d level=%s metrics=%d period=%lus",
-             cfg_.ntpEnabled ? 1 : 0, cfg_.logsEnabled ? 1 : 0, levelName(cfg_.logLevel),
-             cfg_.metricsEnabled ? 1 : 0, static_cast<unsigned long>(cfg_.metricsPeriodS));
+    ESP_LOGI(TAG, "config applied");
     return ESP_OK;
 }
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "embed_core/mqtt_credentials.hpp"
+#include "embed_mqtt/mqtt_credentials.hpp"
 #include "cogitor_iot/topics.hpp"
 
 #include <array>

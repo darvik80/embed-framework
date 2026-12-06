@@ -2,7 +2,7 @@
 
 #include "unity.h"
 
-#include "embed_core/topic_alias_map.hpp"
+#include "embed_mqtt/topic_alias_map.hpp"
 
 extern "C" {
 

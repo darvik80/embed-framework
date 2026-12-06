@@ -70,46 +70,13 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
         }
         embed::applet::Applet* a = rt.find(name);
         if (!a) {
-            const std::string list = rt.listJson();
-            cJSON* root = cJSON_Parse(list.c_str());
-            bool found = false;
-            if (root) {
-                cJSON* arr = cJSON_GetObjectItem(root, "applets");
-                cJSON* it = nullptr;
-                cJSON_ArrayForEach(it, arr)
-                {
-                    cJSON* n = cJSON_GetObjectItem(it, "name");
-                    if (cJSON_IsString(n) && name == n->valuestring) {
-                        cJSON* data = cJSON_CreateObject();
-                        cJSON_AddStringToObject(data, "name", name.c_str());
-                        cJSON* kind = cJSON_GetObjectItem(it, "kind");
-                        cJSON_AddStringToObject(data, "kind",
-                                                cJSON_IsString(kind) ? kind->valuestring : "builtin");
-                        cJSON* st = cJSON_GetObjectItem(it, "state");
-                        cJSON_AddStringToObject(data, "state",
-                                                cJSON_IsString(st) ? st->valuestring : "missing");
-                        cJSON_AddNumberToObject(data, "ram", 0);
-                        cJSON_AddNumberToObject(data, "refs", 0);
-                        cJSON_AddItemToObject(data, "manifest",
-                                              cJSON_Parse("{\"kind\":\"builtin\",\"abi\":1}"));
-                        char* printed = cJSON_PrintUnformatted(data);
-                        cJSON_Delete(data);
-                        respond(iot, id, {0, "ok", printed ? printed : "{}"});
-                        free(printed);
-                        found = true;
-                        break;
-                    }
-                }
-                cJSON_Delete(root);
-            }
-            if (!found) {
-                respond(iot, id, {404, "not installed", {}});
-            }
+            respond(iot, id, {404, "not installed", {}});
             return;
         }
         cJSON* data = cJSON_CreateObject();
         cJSON_AddStringToObject(data, "name", a->name());
         cJSON_AddStringToObject(data, "kind", embed::applet::kindName(a->kind()));
+        cJSON_AddStringToObject(data, "role", embed::applet::roleName(a->role()));
         cJSON_AddStringToObject(data, "state", embed::applet::stateName(a->state()));
         cJSON_AddNumberToObject(data, "ram", static_cast<double>(a->ramBytes()));
         cJSON_AddNumberToObject(data, "refs", a->refs());
@@ -133,7 +100,7 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
     }
 
     if (action == "create") {
-        respond(iot, id, rt.create(p.getString("name", "")));
+        respond(iot, id, rt.create(p.getString("name", ""), true));
         return;
     }
     if (action == "destroy") {
@@ -146,6 +113,24 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
     }
     if (action == "stop") {
         respond(iot, id, rt.stop(p.getString("name", "")));
+        return;
+    }
+    if (action == "update") {
+        const std::string name = p.getString("name", "");
+        if (!embed::applet::isValidName(name)) {
+            respond(iot, id, {400, "invalid name", {}});
+            return;
+        }
+        embed::applet::Applet* a = rt.find(name);
+        if (!a) {
+            respond(iot, id, {404, "not installed", {}});
+            return;
+        }
+        if (a->kind() == embed::applet::Kind::Builtin) {
+            respond(iot, id, {400, "update not supported", {}});
+            return;
+        }
+        respond(iot, id, {501, "not implemented", {}});
         return;
     }
     if (action == "transport.set") {

@@ -1,7 +1,6 @@
 idf_component_register(
     SRCS
         "src/wifi_service.cpp"
-        "src/mqtt_service.cpp"
         "src/metrics_service.cpp"
         "src/nvs_store.cpp"
         "src/device_settings.cpp"
@@ -15,7 +14,6 @@ idf_component_register(
         esp_event
         nvs_flash
         esp_partition
-        mqtt
         esp_timer
         esp_system
         log
@@ -26,3 +24,6 @@ idf_component_register(
         spiffs
         mbedtls
 )
+
+target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_20)
+target_compile_options(${COMPONENT_LIB} PRIVATE -fno-exceptions)

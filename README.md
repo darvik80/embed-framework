@@ -29,7 +29,7 @@
 
 ### Two faces, one runtime
 
-Applets are **not** a second stack. Services remain the always-wired mechanics; applets are the **operator lifecycle/config façade** (platform UI, `applet` RPC, uart/rpc console). Builtin lifecycle: `create`/`destroy` for the instance, `start`/`stop` to run it — no `restart` action.
+Applets are **not** a second stack. Services remain the always-wired mechanics; applets are the **operator lifecycle/config façade** (platform UI, `applet` RPC, uart/rpc console). Builtin instances always exist after boot; `start`/`stop` = enable/disable. Roles: `Normal` (toggle), `Transport` (`transport.set`), `Core` (`iot`, always on).
 
 ![Architecture layers: Platform, Applets, Services, ESP-IDF](docs/images/architecture-layers.png)
 
@@ -38,8 +38,8 @@ Applets are **not** a second stack. Services remain the always-wired mechanics; 
 | Infra | `embed`, `embed_core` | EventLoop, Wi‑Fi, NVS, Metrics collection |
 | Transport | `MqttService` / `embed_coap` | Bytes on the wire; one session |
 | Cloud client | `cogitor_iot` `IotService` | Topics/RPC/attrs/telemetry mapping |
-| Feature gates | applet **`iot`** | NTP enable, log upload, metrics enable/period |
-| Optional HW | `ota`, `led` | Firmware update, strip |
+| Feature gates | applet **`iot`** (Core) | NTP, logs, metrics, OTA enable |
+| Optional HW | `led` | WS2812 strip |
 | Console | `uart`, `rpc` | Same `!` line protocol |
 
 ### Component tree
@@ -48,7 +48,11 @@ Applets are **not** a second stack. Services remain the always-wired mechanics; 
 main/                     Product wiring (create services, seed creds, bootstrap applets)
 components/
   embed/                  Service, Registry, EventLoop, Signal/Slot, StateMachine, crypto
-  embed_core/             Wifi, MqttService, MetricsService, NvsStore, device settings
+  embed_core/             Wifi, MetricsService, NvsStore, device settings
+  embed_mqtt/             MqttService + MqttCredentials
+  embed_coap/             CoAP client (libcoap)
+  embed_http_client/      HttpClient (OTA GET)
+  embed_http_server/      HttpServer (portal / MJPEG)
   embed_extra/            Camera, MJPEG, WS2812
   embed_applet/           Runtime, Console, uart + rpc applets, SPIFFS mount
   embed_coap/             CoAP/DTLS-PSK (CONFIG_EMBED_APPLET_COAP)
@@ -69,17 +73,22 @@ Exactly one of `mqtt` / `coap` runs. RPC `applet` `transport.set` replies `sched
 
 ### `iot` applet and cloud features
 
-`IotService` always owns the session. Applet **`iot`** only gates optional features (NVS `applets` / `iot_cfg`):
+`IotService` always owns the session. Applet **`iot`** gates optional cloud features in two layers:
 
-| Key | Type | Default | Effect |
-|-----|------|---------|--------|
-| `ntpEnabled` | bool | true | NTP on connect + resync |
-| `logsEnabled` | bool | true | Upload device logs |
-| `logLevel` | enum | `info` | `error`…`verbose` upload floor |
-| `metricsEnabled` | bool | true | Collect + publish system metrics |
-| `metricsPeriodS` | number | 10 | Period seconds (1…3600) |
+1. **Compile-time** (menuconfig → Cogitor IoT → iot applet features): `COGITOR_IOT_NTP` / `LOGS` / `METRICS` / `OTA` / `ATTRS` → macros `COGITOR_IOT_HAS_*` in `iot_features.hpp`. Disabled = no service / path in image, key absent from `manifest.properties`.
+2. **Runtime** (NVS `applets` / `iot_cfg`, RPC `config-set`) — only for keys built in:
 
-`iot` is always-on (`Role::Core`) like transports — `applet` `stop`/`destroy` return `409 always on`. Gate NTP / logs / metrics via `config-set`, not stop. There is **no** separate `metrics` applet.
+| Key | Type | Default | Needs | Effect |
+|-----|------|---------|-------|--------|
+| `ntpEnabled` | bool | true | `IOT_NTP` | NTP on connect + resync |
+| `logsEnabled` | bool | true | `IOT_LOGS` | Upload device logs |
+| `logLevel` | enum | `info` | `IOT_LOGS` | `error`…`verbose` upload floor |
+| `metricsEnabled` | bool | true | `IOT_METRICS` | Collect + publish system metrics |
+| `metricsPeriodS` | number | 10 | `IOT_METRICS` | Period seconds (1…3600) |
+| `otaEnabled` | bool | true | `IOT_OTA` | Accept platform OTA |
+| `attrsEnabled` | bool | true | `IOT_ATTRS` | Desired attribute request + updates (reported always) |
+
+`iot` is always-on (`Role::Core`) — `applet` `stop`/`destroy` return `409 always on`. Platform UI must build the form from `manifest.properties`, not a hardcoded key list. No separate `ota` / `metrics` / `ntp` / `logs` applet.
 
 ![iot config-set applies NTP, log, and metrics gates](docs/images/seq-iot-config.png)
 
@@ -106,16 +115,15 @@ On connect the device publishes reported attrs used by the UI:
 
 ```json
 {
-  "features": ["applets", "transport-mqtt", "transport-coap", "uart", "cmd"],
+  "features": ["applets", "rpc", "uart"],
   "transport": { "active": "mqtt", "available": ["mqtt", "coap"] },
   "apps": {
-    "iot": "running",
-    "mqtt": "running",
-    "coap": "stopped",
-    "ota": "running",
-    "led": "running",
-    "uart": "running",
-    "rpc": "running"
+    "iot": "enabled",
+    "mqtt": "enabled",
+    "coap": "disabled",
+    "led": "enabled",
+    "uart": "enabled",
+    "rpc": "enabled"
   }
 }
 ```

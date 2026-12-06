@@ -2,14 +2,14 @@
 #include "embed/embed.hpp"
 #include "embed_core/wifi_service.hpp"
 #include "embed_core/metrics_service.hpp"
-#include "embed_core/mqtt_credentials.hpp"
+#include "embed_mqtt/mqtt_credentials.hpp"
 #include "embed_core/nvs_store.hpp"
 #include "embed_core/device_settings.hpp"
 #include "embed_core/firmware_slot.hpp"
 #include "cogitor_iot/cogitor_iot.hpp"
 #include "embed_applet/embed_applet.hpp"
 #if EMBED_APPLET_HAS_MQTT
-#include "embed_core/mqtt_service.hpp"
+#include "embed_mqtt/mqtt_service.hpp"
 #include "cogitor_iot/mqtt_transport.hpp"
 #endif
 #if EMBED_APPLET_HAS_COAP
@@ -17,6 +17,7 @@
 #endif
 #if EMBED_APPLET_HAS_LED
 #include "embed_extra/led_strip_service.hpp"
+#include "embed_extra/led_applet.hpp"
 #endif
 
 #include "esp_tls.h"
@@ -244,27 +245,13 @@ public:
         auto& rpc = iot->rpc();
 
         static constexpr cogitor::iot::RpcParamDef kEcho[] = {rpcStr("msg")};
-        static constexpr cogitor::iot::RpcParamDef kLedAttach[] = {
-            rpcInt("gpio"), rpcInt("count"), rpcInt("brightness", false, 0)};
-        static constexpr cogitor::iot::RpcParamDef kLedDetach[] = {rpcInt("gpio")};
-        static constexpr cogitor::iot::RpcParamDef kSetLed[] = {
-            rpcInt("gpio"),
-            rpcInt("offset"),
-            rpcInt("length"),
-            rpcInt("r", false, 255),
-            rpcInt("g", false, 255),
-            rpcInt("b", false, 255),
-            rpcBool("on", false, true)};
         static constexpr cogitor::iot::RpcParamDef kReboot[] = {rpcInt("delayMs", false, 500)};
         static constexpr cogitor::iot::RpcParamDef kFactoryReset[] = {rpcBool("confirm")};
         static constexpr cogitor::iot::RpcParamDef kImportCreds[] = {rpcStr("json")};
         static constexpr cogitor::iot::RpcParamDef kExportCreds[] = {rpcBool("secrets", false, false)};
 
         rpc.add("echo", kEcho, onEcho, nullptr, "Echo a string");
-        rpc.add("led_attach", kLedAttach, onLedAttach, nullptr, "Attach WS2812 strip on GPIO");
-        rpc.add("led_detach", kLedDetach, onLedDetach, nullptr, "Detach strip on GPIO");
-        rpc.add("led_list", onLedList, nullptr, "List attached strips");
-        rpc.add("set_led", kSetLed, onSetLed, nullptr, "Set LED range color");
+        // LED RPC (led_attach / set_led / …) owned by led applet — see embed_extra/led_applet.
         rpc.add("reboot", kReboot, onReboot, nullptr, "Reboot device");
         rpc.add("restart", kReboot, onReboot, nullptr, "Restart device");
         rpc.add("factory_reset", kFactoryReset, onFactoryReset, nullptr,
@@ -296,16 +283,6 @@ private:
         if (data) cJSON_Delete(data);
     }
 
-    static embed::LedStripService* leds() {
-        return embed::ServiceRegistry::instance().getService<embed::LedStripService>();
-    }
-
-    static int clampByte(int v) {
-        if (v < 0) return 0;
-        if (v > 255) return 255;
-        return v;
-    }
-
     static void onEcho(cogitor::iot::IotService& iot,
                        std::string_view id,
                        const cogitor::iot::RpcParams& p,
@@ -320,130 +297,6 @@ private:
         cJSON* data = cJSON_CreateObject();
         cJSON_AddStringToObject(data, "msg", msg.c_str());
         replyJson(iot, id, 0, "ok", data);
-    }
-
-    static void onLedAttach(cogitor::iot::IotService& iot,
-                            std::string_view id,
-                            const cogitor::iot::RpcParams& p,
-                            void*)
-    {
-        auto* strip = leds();
-        if (!strip) {
-            iot.respondRpc(id, 503, "led strip service not available");
-            return;
-        }
-        int gpio = 0;
-        int count = 0;
-        if (!p.get("gpio", gpio) || !p.get("count", count)) {
-            iot.respondRpc(id, 400, "params.gpio and params.count required");
-            return;
-        }
-        if (gpio < 0 || count < 1 || count > 256) {
-            iot.respondRpc(id, 400, "invalid gpio/count");
-            return;
-        }
-        const int bri = clampByte(p.getInt("brightness", 0));
-        if (!strip->attach(gpio, static_cast<uint16_t>(count), static_cast<uint8_t>(bri))) {
-            iot.respondRpc(id, 500, "led_attach failed (gpio busy / no RMT slot)");
-            return;
-        }
-        cJSON* data = cJSON_CreateObject();
-        cJSON_AddNumberToObject(data, "gpio", gpio);
-        cJSON_AddNumberToObject(data, "count", count);
-        cJSON_AddNumberToObject(data, "brightness", strip->brightness(gpio));
-        replyJson(iot, id, 0, "ok", data);
-    }
-
-    static void onLedDetach(cogitor::iot::IotService& iot,
-                            std::string_view id,
-                            const cogitor::iot::RpcParams& p,
-                            void*)
-    {
-        auto* strip = leds();
-        if (!strip) {
-            iot.respondRpc(id, 503, "led strip service not available");
-            return;
-        }
-        int gpio = 0;
-        if (!p.get("gpio", gpio)) {
-            iot.respondRpc(id, 400, "params.gpio required");
-            return;
-        }
-        if (!strip->detach(gpio)) {
-            iot.respondRpc(id, 404, "strip not attached on this gpio");
-            return;
-        }
-        cJSON* data = cJSON_CreateObject();
-        cJSON_AddNumberToObject(data, "gpio", gpio);
-        replyJson(iot, id, 0, "ok", data);
-    }
-
-    static void onLedList(cogitor::iot::IotService& iot,
-                          std::string_view id,
-                          const cogitor::iot::RpcParams&,
-                          void*)
-    {
-        auto* strip = leds();
-        if (!strip) {
-            iot.respondRpc(id, 503, "led strip service not available");
-            return;
-        }
-        embed::LedStripInfo infos[8] = {};
-        const uint8_t n = strip->list(infos, 8);
-        cJSON* data = cJSON_CreateObject();
-        cJSON* arr = cJSON_AddArrayToObject(data, "strips");
-        for (uint8_t i = 0; i < n; ++i) {
-            cJSON* item = cJSON_CreateObject();
-            cJSON_AddNumberToObject(item, "gpio", infos[i].gpio);
-            cJSON_AddNumberToObject(item, "count", infos[i].count);
-            cJSON_AddNumberToObject(item, "brightness", infos[i].brightness);
-            cJSON_AddItemToArray(arr, item);
-        }
-        replyJson(iot, id, 0, "ok", data);
-    }
-
-    static void onSetLed(cogitor::iot::IotService& iot,
-                         std::string_view id,
-                         const cogitor::iot::RpcParams& p,
-                         void*)
-    {
-        auto* strip = leds();
-        if (!strip) {
-            iot.respondRpc(id, 503, "led strip service not available");
-            return;
-        }
-
-        int gpio = 0;
-        int offset = 0;
-        int length = 0;
-        if (!p.get("gpio", gpio) || !p.get("offset", offset) || !p.get("length", length)) {
-            iot.respondRpc(id, 400, "params.gpio, offset and length required");
-            return;
-        }
-        if (!strip->attached(gpio)) {
-            iot.respondRpc(id, 404, "strip not attached — call led_attach first");
-            return;
-        }
-        if (offset < 0 || length < 1 ||
-            static_cast<uint32_t>(offset) + static_cast<uint32_t>(length) > strip->ledCount(gpio)) {
-            iot.respondRpc(id, 400, "led range out of bounds");
-            return;
-        }
-
-        const bool on = p.getBool("on", true);
-        int r = clampByte(p.getInt("r", 255));
-        int g = clampByte(p.getInt("g", 255));
-        int b = clampByte(p.getInt("b", 255));
-        if (!on) {
-            r = g = b = 0;
-        }
-
-        (void)strip->setRange(gpio, static_cast<uint16_t>(offset), static_cast<uint16_t>(length),
-                              static_cast<uint8_t>(r), static_cast<uint8_t>(g),
-                              static_cast<uint8_t>(b));
-        // Always ACK (platform correlates by id) but keep payload tiny — UI can
-        // dump 32× set_led the instant /v1/r/cmd Observe registers.
-        iot.respondRpc(id, 0, "ok");
     }
 
     static void onReboot(cogitor::iot::IotService& iot,
@@ -700,7 +553,9 @@ extern "C" void app_main() {
     if (portal) {
         wifi->enableSoftAp();
     }
+#if COGITOR_IOT_HAS_METRICS
     registry.createService<embed::MetricsService>();
+#endif
     registry.createService<cogitor::iot::ConfigPortalService>();
 
     const bool mqttOk = !portal && cogitorCreds && cogitorCreds->isValid();
@@ -775,14 +630,18 @@ extern "C" void app_main() {
         }
 #endif
 
-#if EMBED_APPLET_HAS_METRICS
+#if COGITOR_IOT_HAS_METRICS
         registry.createService<cogitor::iot::MetricsTelemetryBridge>();
 #endif
-#if EMBED_APPLET_HAS_OTA
+#if COGITOR_IOT_HAS_OTA
         registry.createService<cogitor::iot::OtaService>();
 #endif
+#if COGITOR_IOT_HAS_NTP
         registry.createService<cogitor::iot::NtpService>();
+#endif
+#if COGITOR_IOT_HAS_LOGS
         registry.createService<cogitor::iot::LogService>();
+#endif
         registry.createService<cogitor::iot::DeviceInfo>();
         registry.createService<CogitorRpcDemo>();
 
@@ -790,8 +649,14 @@ extern "C" void app_main() {
         if (applets.mountStorage() != ESP_OK) {
             ESP_LOGW(TAG, "SPIFFS /storage mount failed — console !LS/!PUT unavailable");
         }
+#if EMBED_APPLET_HAS_LED
+        registry.createService<embed::LedStripService>();
+#endif
         embed::applet::registerDefaultBuiltins(applets);
         cogitor::iot::registerIotApplet(applets);
+#if EMBED_APPLET_HAS_LED
+        embed::registerLedApplets(applets);
+#endif
         applets.bootstrap(transportPref);
         if (auto* iot = registry.getService<cogitor::iot::IotService>()) {
             cogitor::iot::registerAppletRpc(*iot);
@@ -805,9 +670,6 @@ extern "C" void app_main() {
                  "or hold BOOT to open SoftAP portal");
     }
 
-#if EMBED_APPLET_HAS_LED
-    registry.createService<embed::LedStripService>();
-#endif
     registry.createService<MonitorService>();
 
     ESP_LOGI(TAG, "services=%zu free_heap=%lu portal=%d",

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "embed/embed.hpp"
-#include "embed_core/mqtt_credentials.hpp"
+#include "embed_mqtt/mqtt_credentials.hpp"
 #include "embed_core/wifi_service.hpp"
 #include "mqtt_client.h"
 #include "esp_timer.h"

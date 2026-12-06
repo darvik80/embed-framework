@@ -47,7 +47,8 @@ public:
     /// Drop instance from registry.
     OpResult erase(std::string_view name);
 
-    OpResult create(std::string_view name);
+    /// Materialise instance from factory. RPC must pass `fromRpc=true` (builtins reject).
+    OpResult create(std::string_view name, bool fromRpc = false);
     OpResult destroy(std::string_view name);
     OpResult start(std::string_view name);
     OpResult stop(std::string_view name);

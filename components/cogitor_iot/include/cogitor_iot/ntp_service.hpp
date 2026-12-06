@@ -1,7 +1,6 @@
 #pragma once
 
 #include "embed/embed.hpp"
-#include "embed_core/mqtt_service.hpp"
 #include "cogitor_iot/cogitor_iot_service.hpp"
 
 #include <cstdint>

@@ -16,11 +16,14 @@ ESP32-S3 · ESP-IDF ≥5.5 · C++20 framework (`-fno-exceptions`, RTTI in `embed
 ```
 main/                  # app wiring only (create services, credentials from Kconfig)
 components/embed/      # framework primitives — no product logic
-components/embed_core/ # WiFi, MQTT, Metrics
+components/embed_core/ # WiFi, Metrics, NVS, device_settings, firmware_slot
+components/embed_mqtt/ # MqttService + MqttCredentials (esp-mqtt)
+components/embed_coap/ # CoAP client (wraps third_party/libcoap); gate CONFIG_EMBED_APPLET_COAP
+components/embed_http_client/  # HttpClient (esp_http_client) — OTA downloads
+components/embed_http_server/  # HttpServer (esp_http_server) — portal / MJPEG
 components/embed_extra/# Camera, MJPEG, WS2812 LED strip
-components/embed_coap/ # our CoAP client (wraps third_party/libcoap); gate with CONFIG_EMBED_APPLET_COAP
-components/embed_applet/ # applet runtime + uart/rpc console; menuconfig toggles mqtt/coap/metrics/ota/uart/rpc
-components/cogitor_iot/# Cogitor IoT Platform device SDK (preferred cloud path; owns MQTT NVS + config portal)
+components/embed_applet/ # applet runtime + uart/rpc console; menuconfig toggles mqtt/coap/uart/rpc
+components/cogitor_iot/# Cogitor IoT Platform device SDK (preferred cloud path; owns NVS + config portal)
 components/alicloud_*/ # cloud providers (C + thin C++ wrappers OK; OSS + OssUploadService)
 components/<vendor>/   # other providers implementing embed::MqttCredentials etc.
 third_party/           # vendored upstream only (EXTRA_COMPONENT_DIRS); libcoap, …

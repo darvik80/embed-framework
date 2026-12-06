@@ -11,6 +11,7 @@ idf_component_register(
     REQUIRES
         embed
         embed_core
+        embed_mqtt
         log
         esp_hw_support
         cjson

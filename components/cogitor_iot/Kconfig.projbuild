@@ -91,4 +91,42 @@ menu "Embed Framework — Cogitor IoT"
         range 1 65535
         depends on EMBED_APPLET_COAP
 
+    menu "iot applet features"
+        config COGITOR_IOT_NTP
+            bool "NTP sync"
+            default y
+            help
+                Build NtpService for the iot applet, gated at runtime by
+                ntpEnabled. Disable to save flash/RAM when cloud time is unused.
+
+        config COGITOR_IOT_LOGS
+            bool "Log upload"
+            default y
+            help
+                Build LogService (platform log upload), gated by logsEnabled /
+                logLevel. UART console logging is unaffected.
+
+        config COGITOR_IOT_METRICS
+            bool "System metrics"
+            default y
+            help
+                Build MetricsService + MetricsTelemetryBridge for iot, gated by
+                metricsEnabled / metricsPeriodS.
+
+        config COGITOR_IOT_OTA
+            bool "Cloud OTA"
+            default y
+            help
+                Build OtaService for the iot applet, gated by otaEnabled.
+                Not a separate applet. Disable if the device never takes cloud OTA.
+
+        config COGITOR_IOT_ATTRS
+            bool "Desired attribute updates"
+            default y
+            help
+                Accept platform desired-attribute sync (request + updates),
+                gated at runtime by attrsEnabled. Reported attrs (features/apps)
+                always publish. Disable for devices that never take desired writes.
+    endmenu
+
 endmenu

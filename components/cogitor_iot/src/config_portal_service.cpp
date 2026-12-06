@@ -5,7 +5,7 @@
 #include "embed_core/wifi_service.hpp"
 
 #include "embed/registry.hpp"
-#include "esp_http_server.h"
+#include "embed_http_server/http_server.hpp"
 #include "esp_log.h"
 #include "sdkconfig.h"
 
@@ -20,7 +20,7 @@ namespace cogitor::iot {
 static const char* TAG = "ConfigPortal";
 
 struct ConfigPortalService::Impl {
-    httpd_handle_t server = nullptr;
+    embed::HttpServer http;
 };
 
 namespace {
@@ -516,9 +516,8 @@ void ConfigPortalService::start()
     cfg.max_uri_handlers = 12;
     cfg.lru_purge_enable = true;
 
-    if (httpd_start(&impl_->server, &cfg) != ESP_OK) {
+    if (impl_->http.start(cfg) != ESP_OK) {
         ESP_LOGE(TAG, "httpd start failed");
-        impl_->server = nullptr;
         return;
     }
 
@@ -533,27 +532,26 @@ void ConfigPortalService::start()
     const httpd_uri_t hotspot{.uri = "/hotspot-detect.html", .method = HTTP_GET, .handler = handleCaptive, .user_ctx = nullptr};
     const httpd_uri_t ncsi{.uri = "/ncsi.txt", .method = HTTP_GET, .handler = handleCaptive, .user_ctx = nullptr};
 
-    httpd_register_uri_handler(impl_->server, &indexUri);
-    httpd_register_uri_handler(impl_->server, &saveUri);
-    httpd_register_uri_handler(impl_->server, &importUri);
-    httpd_register_uri_handler(impl_->server, &exportUri);
-    httpd_register_uri_handler(impl_->server, &restoreUri);
-    httpd_register_uri_handler(impl_->server, &otaRollbackUri);
-    httpd_register_uri_handler(impl_->server, &resetUri);
-    httpd_register_uri_handler(impl_->server, &gen204);
-    httpd_register_uri_handler(impl_->server, &hotspot);
-    httpd_register_uri_handler(impl_->server, &ncsi);
+    impl_->http.registerUri(indexUri);
+    impl_->http.registerUri(saveUri);
+    impl_->http.registerUri(importUri);
+    impl_->http.registerUri(exportUri);
+    impl_->http.registerUri(restoreUri);
+    impl_->http.registerUri(otaRollbackUri);
+    impl_->http.registerUri(resetUri);
+    impl_->http.registerUri(gen204);
+    impl_->http.registerUri(hotspot);
+    impl_->http.registerUri(ncsi);
 
     ESP_LOGI(TAG, "config HTTP on :%d (%s)", cfg.server_port, ap ? "SoftAP" : "STA");
 }
 
 void ConfigPortalService::stop()
 {
-    if (!impl_ || !impl_->server) {
+    if (!impl_) {
         return;
     }
-    httpd_stop(impl_->server);
-    impl_->server = nullptr;
+    impl_->http.stop();
 }
 
 } // namespace cogitor::iot

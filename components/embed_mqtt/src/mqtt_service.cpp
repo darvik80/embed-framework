@@ -1,4 +1,4 @@
-#include "embed_core/mqtt_service.hpp"
+#include "embed_mqtt/mqtt_service.hpp"
 
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
@@ -11,7 +11,7 @@
 
 #if defined(CONFIG_MQTT_PROTOCOL_5) && defined(CONFIG_EMBED_MQTT_PROTOCOL_5) && \
     CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX > 0
-#include "embed_core/topic_alias_map.hpp"
+#include "embed_mqtt/topic_alias_map.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #endif

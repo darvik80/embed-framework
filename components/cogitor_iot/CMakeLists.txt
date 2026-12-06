@@ -12,8 +12,6 @@ set(COGITOR_SRCS
     "src/rpc_params.cpp"
     "src/rpc_registry.cpp"
     "src/cogitor_iot_service.cpp"
-    "src/ntp_service.cpp"
-    "src/log_service.cpp"
     "src/device_info_service.cpp"
     "src/applet_rpc.cpp"
     "src/iot_applet.cpp"
@@ -22,11 +20,12 @@ set(COGITOR_SRCS
 set(COGITOR_REQUIRES
     embed
     embed_core
+    embed_mqtt
     embed_applet
+    embed_http_server
+    embed_http_client
     log
     app_update
-    esp_http_client
-    esp_http_server
     esp_app_format
     esp_hw_support
     mbedtls
@@ -43,11 +42,19 @@ if(CONFIG_EMBED_APPLET_COAP)
     list(APPEND COGITOR_REQUIRES embed_coap)
 endif()
 
-if(CONFIG_EMBED_APPLET_METRICS)
+if(CONFIG_COGITOR_IOT_NTP)
+    list(APPEND COGITOR_SRCS "src/ntp_service.cpp")
+endif()
+
+if(CONFIG_COGITOR_IOT_LOGS)
+    list(APPEND COGITOR_SRCS "src/log_service.cpp")
+endif()
+
+if(CONFIG_COGITOR_IOT_METRICS)
     list(APPEND COGITOR_SRCS "src/metrics_telemetry_bridge.cpp")
 endif()
 
-if(CONFIG_EMBED_APPLET_OTA)
+if(CONFIG_COGITOR_IOT_OTA)
     list(APPEND COGITOR_SRCS "src/ota_service.cpp")
 endif()
 

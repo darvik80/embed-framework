@@ -1,7 +1,6 @@
 #pragma once
 
 #include "embed/embed.hpp"
-#include "embed_core/mqtt_service.hpp"
 #include "cogitor_iot/cogitor_iot_service.hpp"
 #include "esp_timer.h"
 
@@ -21,6 +20,10 @@ public:
     void start() override;
     void stop() override;
 
+    /// When false, platform OTA updates are ignored (iot applet gate).
+    void setEnabled(bool on) { enabled_ = on; }
+    [[nodiscard]] bool enabled() const { return enabled_; }
+
     [[nodiscard]] bool inProgress() const { return inProgress_.load(); }
 
     struct Firmware {
@@ -36,6 +39,7 @@ public:
 private:
     IotService* iot_ = nullptr;
     esp_timer_handle_t verifyTimer_ = nullptr;
+    bool enabled_ = true;
     std::atomic<bool> inProgress_{false};
     std::atomic<bool> cancel_{false};
 
