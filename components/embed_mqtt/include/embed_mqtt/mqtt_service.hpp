@@ -1,7 +1,7 @@
 #pragma once
 
 #include "embed/embed.hpp"
-#include "embed_core/mqtt_credentials.hpp"
+#include "embed_mqtt/mqtt_credentials.hpp"
 #include "embed_core/wifi_service.hpp"
 #include "mqtt_client.h"
 #include "esp_timer.h"
@@ -44,7 +44,7 @@ static_assert(embed::Message<MqttDisconnected>);
 /// Longer broker payloads are truncated; see MqttService logs.
 struct MqttMessageReceived {
     embed::string<127> topic;
-    embed::string<1400> payload;
+    embed::string<1920> payload;
 };
 static_assert(embed::Message<MqttMessageReceived>);
 
@@ -73,7 +73,7 @@ struct MqttDisconnectedState : State<
 > {};
 
 struct MqttErrorState : State<
-    On<MqttStartEvent, MqttIdleState>,
+    On<MqttStartEvent, MqttConnectingState>,
     On<MqttStopEvent, MqttIdleState>
 > {};
 
@@ -109,6 +109,12 @@ public:
 
     void start() override;
     void stop() override;
+
+    /// When false, ignore WiFi-up and tear down any broker session.
+    /// Used so CoAP-active builds can keep MqttService in the registry without
+    /// opening a second cloud session. MqttTransport enables this on start().
+    void setBrokerEnabled(bool enabled);
+    [[nodiscard]] bool brokerEnabled() const { return brokerEnabled_; }
 
     /// Framework signals
     Signal<MqttConnected> onConnected;
@@ -154,6 +160,7 @@ private:
     MqttCredentials* credentials_;
     esp_mqtt_client_handle_t client_ = nullptr;
     bool mqttInitialized_ = false;
+    bool brokerEnabled_ = true;
     int retryCount_ = 0;
 
     // Reconnect timer

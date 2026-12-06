@@ -27,7 +27,8 @@
 // Messages larger than this will fail the Message concept.
 // Increase if your messages (e.g. MetricsCollected, MqttMessageReceived) need more.
 #ifndef EMBED_MAX_EVENT_DATA_SIZE
-#define EMBED_MAX_EVENT_DATA_SIZE 1600
+/// Fits MqttMessageReceived (~2 KiB) and RpcRequest with large applet config-set params.
+#define EMBED_MAX_EVENT_DATA_SIZE 2560
 #endif
 
 // Maximum size of a service object in bytes.

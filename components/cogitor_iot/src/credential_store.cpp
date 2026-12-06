@@ -18,7 +18,10 @@ std::optional<CogitorCredentials> loadOrSeedCredentials(
     std::string_view seedAccessToken,
     TopicStyle seedStyle,
     bool seedUseTls,
-    uint16_t seedPort)
+    uint16_t seedPort,
+    std::string_view seedDtlsPsk,
+    std::string_view seedCoapHost,
+    uint16_t seedCoapPort)
 {
     CogitorSettings s{};
     const bool fromNvs = loadSettings(s) && settingsComplete(s);
@@ -55,6 +58,10 @@ std::optional<CogitorCredentials> loadOrSeedCredentials(
         s.port = seedPort;
         s.useTls = seedUseTls;
         s.topicShort = (seedStyle == TopicStyle::Short);
+        if (!seedDtlsPsk.empty() && seedDtlsPsk.size() < sizeof(s.dtlsPsk)) {
+            std::memcpy(s.dtlsPsk, seedDtlsPsk.data(), seedDtlsPsk.size());
+            s.dtlsPsk[seedDtlsPsk.size()] = '\0';
+        }
 
         const esp_err_t err = saveSettings(s);
         if (err != ESP_OK) {
@@ -66,11 +73,29 @@ std::optional<CogitorCredentials> loadOrSeedCredentials(
         ESP_LOGI(TAG, "loaded NVS %s.%s @ %s tls=%d short=%d port=%u",
                  s.product, s.device, s.host, s.useTls ? 1 : 0, s.topicShort ? 1 : 0,
                  static_cast<unsigned>(s.port));
+
+        // Identities provisioned before CoAP existed have no PSK: backfill once from Kconfig.
+        if (s.dtlsPsk[0] == '\0' && !seedDtlsPsk.empty() && seedDtlsPsk.size() < sizeof(s.dtlsPsk)) {
+            std::memcpy(s.dtlsPsk, seedDtlsPsk.data(), seedDtlsPsk.size());
+            s.dtlsPsk[seedDtlsPsk.size()] = '\0';
+            if (saveSettings(s) == ESP_OK) {
+                ESP_LOGI(TAG, "backfilled DTLS-PSK from Kconfig into NVS");
+            }
+        }
     }
 
-    return CogitorCredentials::createAccessToken(
+    auto creds = CogitorCredentials::createAccessToken(
         s.product, s.device, s.host, s.token,
         s.topicShort ? TopicStyle::Short : TopicStyle::Full, s.useTls, s.port);
+    if (!creds) {
+        return creds;
+    }
+    if (!creds->setDtlsPsk(s.dtlsPsk)) {
+        ESP_LOGW(TAG, "DTLS-PSK in NVS is not 64 hex chars — CoAP disabled");
+    }
+    creds->setCoapEndpoint(seedCoapHost.empty() ? std::string_view{s.host} : seedCoapHost,
+                           seedCoapPort);
+    return creds;
 }
 
 } // namespace cogitor::iot

@@ -183,8 +183,10 @@ std::string Topics::logsReport() const
 
 std::string Topics::downstreamSubscribe() const
 {
+    // Prefer exact short leaves via MqttTransport::subscribeDownstream() —
+    // broker ACL rejects `v1/me/#` (MQTT5 0x87). Full style still uses down/#.
     if (style_ == TopicStyle::Short) {
-        return std::string(short_topic::kDownstream);
+        return std::string(short_topic::kDownstream); // informational; not used for SUB
     }
     return std::format("{}/{}/{}/{}/{}",
                        topic_str::kProtocolRoot,
@@ -204,39 +206,48 @@ bool Topics::isUplink(std::string_view topic)
            topic == short_topic::kAttributesRequest || topic == short_topic::kRpcResponse ||
            topic == short_topic::kRpcClientRequest || topic == short_topic::kNtpRequest ||
            topic == short_topic::kOtaVersion || topic == short_topic::kOtaQuery ||
-           topic == short_topic::kOtaProgress || topic == short_topic::kLogs;
+           topic == short_topic::kOtaProgress || topic == short_topic::kLogs ||
+           // Legacy short (no `me`) uplinks mirrored when subscribed to `v1/#`.
+           topic == "v1/s" || topic == "v1/t" || topic == "v1/e" || topic == "v1/a" ||
+           topic == "v1/a/req" || topic == "v1/r/res" || topic == "v1/r/creq" ||
+           topic == "v1/n/req" || topic == "v1/o/ver" || topic == "v1/o/q" ||
+           topic == "v1/o/p" || topic == "v1/l";
 }
 
 bool Topics::isRpcRequest(std::string_view topic)
 {
-    return topic == short_topic::kRpcRequest || endsWith(topic, full_suffix::kRpcRequest);
+    return topic == short_topic::kRpcRequest || topic == "v1/r/req" ||
+           endsWith(topic, full_suffix::kRpcRequest);
 }
 
 bool Topics::isAttributeUpdate(std::string_view topic)
 {
-    return topic == short_topic::kAttributesUpdate ||
+    return topic == short_topic::kAttributesUpdate || topic == "v1/a/upd" ||
            endsWith(topic, full_suffix::kAttributesUpdate);
 }
 
 bool Topics::isAttributeResponse(std::string_view topic)
 {
-    return topic == short_topic::kAttributesResponse ||
+    return topic == short_topic::kAttributesResponse || topic == "v1/a/res" ||
            endsWith(topic, full_suffix::kAttributesResponse);
 }
 
 bool Topics::isNtpResponse(std::string_view topic)
 {
-    return topic == short_topic::kNtpResponse || endsWith(topic, full_suffix::kNtpResponse);
+    return topic == short_topic::kNtpResponse || topic == "v1/n/res" ||
+           endsWith(topic, full_suffix::kNtpResponse);
 }
 
 bool Topics::isOtaUpdate(std::string_view topic)
 {
-    return topic == short_topic::kOtaUpdate || endsWith(topic, full_suffix::kOtaUpdate);
+    return topic == short_topic::kOtaUpdate || topic == "v1/o/upd" ||
+           endsWith(topic, full_suffix::kOtaUpdate);
 }
 
 bool Topics::isOtaCancel(std::string_view topic)
 {
-    return topic == short_topic::kOtaCancel || endsWith(topic, full_suffix::kOtaCancel);
+    return topic == short_topic::kOtaCancel || topic == "v1/o/can" ||
+           endsWith(topic, full_suffix::kOtaCancel);
 }
 
 bool Topics::isRpcClientResponse(std::string_view topic)

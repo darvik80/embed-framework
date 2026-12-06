@@ -132,6 +132,26 @@ bool RpcRegistry::add(const char* method,
     return true;
 }
 
+bool RpcRegistry::remove(const char* method)
+{
+    if (!method || !method[0] || isRpcList(method)) {
+        return false;
+    }
+    for (uint8_t i = 0; i < count_; ++i) {
+        if (!sameMethod(methods_[i].method, method)) {
+            continue;
+        }
+        for (uint8_t j = i; j + 1 < count_; ++j) {
+            methods_[j] = methods_[j + 1];
+        }
+        --count_;
+        methods_[count_] = {};
+        ESP_LOGI(TAG, "removed RPC '%s'", method);
+        return true;
+    }
+    return false;
+}
+
 const RpcRegistry::Entry* RpcRegistry::find(const char* method) const
 {
     if (!method) return nullptr;

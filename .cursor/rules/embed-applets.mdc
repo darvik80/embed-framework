@@ -1,0 +1,80 @@
+---
+description: How to design and implement embed applets (ownership, dependsOn, manifest, wiring)
+globs: components/embed_applet/**/*,components/embed_lua/**/*,components/**/*applet*,components/cogitor_iot/**/iot_applet.*,components/cogitor_iot/**/applet_rpc.*,components/cogitor_iot/**/device_rpc.*,main/main.cpp,docs/iot-platform-embed-applets-spec.md
+alwaysApply: false
+---
+
+# Embed applets
+
+Applets are the **operator lifecycle/config façade** (platform UI + `applet` RPC). Services stay the always-wired mechanics. Spec: `docs/iot-platform-embed-applets-spec.md`. API: `embed_applet/applet.hpp`.
+
+## Ownership
+
+- Applet **owns** its domain objects: create/enable in `start()`, tear down in `stop()`.
+- Example: `led` registers `led_attach`/`set_led`/… on start; `stop` → `detachAll` + unregister RPC.
+- Dependents (e.g. `garland`) may **use** shared services (`LedStripService`) but must not steal ownership; leave strips attached when stopping if `led` still owns them.
+- Device/cloud RPC that is not product-demo belongs in `cogitor_iot` (`registerDeviceRpc`, `registerAppletRpc`), not `main/`.
+
+## Roles & deps
+
+| Role | Behavior |
+|------|----------|
+| `Normal` | start/stop via `applet` RPC |
+| `Transport` | only via `transport.set` (+ reboot); mutual exclusion |
+| `Core` (`iot`) | always on; stop only pauses gated features |
+
+- Hard dep: override `dependsOn()` → `"led"`. Runtime starts dep first and bumps `refs`. Shown in `list`/`info`.
+- Soft dep (UI only): override `softDepends()` → `{"led","iot",nullptr}`. Not enforced on start; mirror in `manifest.softDepends`.
+- `stop` with `refs > 0` → `409`. Do not stop a provider while dependents run.
+- Do **not** hard-`dependsOn` a transport from `iot` — use `softDepends: mqtt,coap` (XOR via `transport.set`).
+
+## Manifest & config
+
+- `manifestJson()`: `kind`, `title`, `abi` (use **2** if shipping `ui`), `description`, `properties[]` for platform forms.
+- `properties` = **compiled** knobs only (mirror Kconfig / `*_HAS_*`). Missing key → not in form; unknown `config-set` → `400`.
+- Optional `manifest.ui` (abi ≥ 2): panels/layout; device does not render UI.
+- `configJson` / `setConfig`: persist under applet NVS; apply live when running. Cap ~`kMaxConfigBytes`.
+- Prefer on-device logic (timers/effects) over cloud per-frame RPC when the platform plugin is just config + enable.
+
+## Implementation checklist
+
+```
+- [ ] XxxApplet : applet::Applet + XxxFactory : applet::Factory
+- [ ] name ≤ 15 chars, valid; version string; accurate ramBytes()
+- [ ] start/stop idempotent; set state_; failReason_ on hard fail
+- [ ] dependsOn() if needed; never circular
+- [ ] RPC add in start / remove in stop (if applet-owned methods)
+- [ ] Kconfig gate (EMBED_APPLET_* / feature macros); register only when enabled
+- [ ] registerXxxApplets(Runtime&) from owning component — not SimpleFactory for owned HW
+- [ ] Wire in main: createService(mechanics) → startAll → register factories → bootstrap
+```
+
+## main.cpp
+
+Product wiring only: create services, `startAll()`, then mount/register/`bootstrap(transportPref)`, then `registerAppletRpc` + `registerDeviceRpc`. No Blink/demo services; no domain RPC classes in `main/`.
+
+```cpp
+// ✅
+registry.createService<embed::LedStripService>();
+registry.startAll();
+embed::registerLedApplets(applets);
+applets.bootstrap(transportPref);
+
+// ❌ bootstrap before startAll — LedStripService::attach needs hw_ from start()
+```
+
+## Lua (one script)
+
+- Builtin `lua` only — single SPIFFS file `/storage/apps/lua/main.lua`, not multi script-applets / URL install / WASM.
+- Platform editor contract lives in `docs/iot-platform-embed-applets-spec.md` (`source-*`, `manifest.ui` panel `editor`). **Do not edit** `iot-platform-go` or other platform repos from this tree — platform reads the spec.
+- Device: `components/embed_lua` + vendored `third_party/lua`; register via `registerLuaApplet` when `CONFIG_EMBED_APPLET_LUA`; `features` reports `"lua"`.
+- Script errors → applet `failed` + `failReason`; never crash the firmware. Lua C API only on the lua task.
+
+## Anti-patterns
+
+- Second parallel stack that bypasses ServiceRegistry for the same HW.
+- Leaving RPC registered after `stop`.
+- Hardcoding full property lists on the platform; device `manifest.properties` is source of truth.
+- Putting OTA/metrics/ntp/logs as separate applets — they are `iot` compile + `*Enabled` config.
+- Blocking work / long TLS in applet start on the event task; use timers/tasks like services.
+- Touching platform repos for Lua editor/UI — ship device + spec only.

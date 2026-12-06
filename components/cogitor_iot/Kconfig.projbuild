@@ -32,11 +32,13 @@ menu "Embed Framework — Cogitor IoT"
     config EMBED_COGITOR_IOT_USE_TLS
         bool "Use MQTT over TLS (mqtts / port 8883)"
         default n
+        depends on EMBED_APPLET_MQTT
 
     config EMBED_COGITOR_IOT_PORT
         int "MQTT port (0 = default 1883/8883)"
         default 0
         range 0 65535
+        depends on EMBED_APPLET_MQTT
 
     config EMBED_COGITOR_IOT_TOPIC_SHORT
         bool "Use short topics (v1/t, v1/a, ...)"
@@ -44,5 +46,87 @@ menu "Embed Framework — Cogitor IoT"
         help
             Prefer short topics for constrained devices. Disable for full
             iot/v1/{product}/{device}/... topics.
+
+    choice EMBED_COGITOR_IOT_BOOT_TRANSPORT
+        prompt "Boot transport (NVS applets/transport overrides)"
+        default EMBED_COGITOR_IOT_BOOT_MQTT if EMBED_APPLET_MQTT
+        default EMBED_COGITOR_IOT_BOOT_COAP if EMBED_APPLET_COAP
+        depends on EMBED_APPLET_MQTT || EMBED_APPLET_COAP
+        help
+            Selected when NVS has no applets/transport preference. Only
+            transports compiled in (Embed Applets menu) appear here.
+            Runtime switch: applet transport.set among compiled transports.
+
+        config EMBED_COGITOR_IOT_BOOT_MQTT
+            bool "MQTT"
+            depends on EMBED_APPLET_MQTT
+
+        config EMBED_COGITOR_IOT_BOOT_COAP
+            bool "CoAP over DTLS-PSK"
+            depends on EMBED_APPLET_COAP
+    endchoice
+
+    # Compat alias for older sdkconfig that set TRANSPORT_COAP=y
+    config EMBED_COGITOR_IOT_TRANSPORT_COAP
+        bool
+        default y if EMBED_COGITOR_IOT_BOOT_COAP
+        default n
+
+    config EMBED_COGITOR_IOT_DTLS_PSK
+        string "DTLS-PSK key (64 hex chars, CoAP transport)"
+        default ""
+        depends on EMBED_APPLET_COAP
+        help
+            32-byte PSK from the platform (dtls.psk). Identity is product.device.
+            Seeds NVS only when the NVS identity has no PSK yet.
+
+    config EMBED_COGITOR_IOT_COAP_HOST
+        string "CoAP host override (empty = broker host)"
+        default ""
+        depends on EMBED_APPLET_COAP
+
+    config EMBED_COGITOR_IOT_COAP_PORT
+        int "CoAP DTLS port"
+        default 5684
+        range 1 65535
+        depends on EMBED_APPLET_COAP
+
+    menu "iot applet features"
+        config COGITOR_IOT_NTP
+            bool "NTP sync"
+            default y
+            help
+                Build NtpService for the iot applet, gated at runtime by
+                ntpEnabled. Disable to save flash/RAM when cloud time is unused.
+
+        config COGITOR_IOT_LOGS
+            bool "Log upload"
+            default y
+            help
+                Build LogService (platform log upload), gated by logsEnabled /
+                logLevel. UART console logging is unaffected.
+
+        config COGITOR_IOT_METRICS
+            bool "System metrics"
+            default y
+            help
+                Build MetricsService + MetricsTelemetryBridge for iot, gated by
+                metricsEnabled / metricsPeriodS.
+
+        config COGITOR_IOT_OTA
+            bool "Cloud OTA"
+            default y
+            help
+                Build OtaService for the iot applet, gated by otaEnabled.
+                Not a separate applet. Disable if the device never takes cloud OTA.
+
+        config COGITOR_IOT_ATTRS
+            bool "Desired attribute updates"
+            default y
+            help
+                Accept platform desired-attribute sync (request + updates),
+                gated at runtime by attrsEnabled. Reported attrs (features/apps)
+                always publish. Disable for devices that never take desired writes.
+    endmenu
 
 endmenu

@@ -45,7 +45,7 @@ void MjpegService::start() {
     cfg.uri_match_fn     = httpd_uri_match_wildcard;
     cfg.core_id = 1;
 
-    if (httpd_start(&server_, &cfg) != ESP_OK) {
+    if (http_.start(cfg) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to start HTTP server on port %d", CONFIG_EMBED_MJPEG_PORT);
         return;
     }
@@ -56,7 +56,7 @@ void MjpegService::start() {
         .handler  = streamHandler,
         .user_ctx = this,
     };
-    httpd_register_uri_handler(server_, &stream_uri);
+    http_.registerUri(stream_uri);
 
     ESP_LOGI(TAG, "MJPEG server started on port %d — http://<ip>/stream",
              CONFIG_EMBED_MJPEG_PORT);
@@ -65,10 +65,7 @@ void MjpegService::start() {
 void MjpegService::stop() {
     frameSlot_.disconnect();
 
-    if (server_) {
-        httpd_stop(server_);
-        server_ = nullptr;
-    }
+    http_.stop();
 
     if (queue_) {
         // Drain and return any pending frames

@@ -1,6 +1,14 @@
 #include "cogitor_iot/cogitor_iot_service.hpp"
 #include "cogitor_iot/rpc_params.hpp"
 #include "cogitor_iot/rpc_registry.hpp"
+#include "embed_applet/modules.hpp"
+
+#if EMBED_APPLET_HAS_COAP
+#include "cogitor_iot/coap_transport.hpp"
+#endif
+#if EMBED_APPLET_HAS_MQTT
+#include "cogitor_iot/mqtt_transport.hpp"
+#endif
 
 #include "embed/registry.hpp"
 #include "cJSON.h"
@@ -9,43 +17,113 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <string>
 
 namespace cogitor::iot {
 
 static const char* TAG = "CogitorIot";
 
-IotService::IotService(const CogitorCredentials& credentials)
+IotService::IotService(const CogitorCredentials& credentials,
+                       std::unique_ptr<IotTransport> transport)
     : credentials_(&credentials)
-    , topics_(credentials.productId(), credentials.deviceId(), credentials.topicStyle())
+    , transport_(std::move(transport))
     , rpc_(std::make_unique<RpcRegistry>())
 {}
 
 void IotService::start()
 {
-    mqtt_ = embed::ServiceRegistry::instance().getService<embed::MqttService>();
-    if (!mqtt_) {
-        ESP_LOGE(TAG, "MqttService not found in registry");
+    if (!transport_) {
+        ESP_LOGE(TAG, "no transport");
         return;
     }
+    transportConnectedSlot_.connect(transport_->onConnected);
+    transportDisconnectedSlot_.connect(transport_->onDisconnected);
+    transportMessageSlot_.connect(transport_->onMessage);
 
-    mqttConnectedSlot_.connect(mqtt_->onConnected);
-    mqttDisconnectedSlot_.connect(mqtt_->onDisconnected);
-    mqttMessageSlot_.connect(mqtt_->onMessage);
+    ESP_LOGI(TAG, "Started (transport=%s style=%s product=%.*s device=%.*s)",
+             transport_->name(),
+             credentials_->topicStyle() == TopicStyle::Short ? "short" : "full",
+             static_cast<int>(credentials_->productId().size()), credentials_->productId().data(),
+             static_cast<int>(credentials_->deviceId().size()), credentials_->deviceId().data());
 
-    ESP_LOGI(TAG, "Started (style=%s product=%.*s device=%.*s)",
-             topics_.style() == TopicStyle::Short ? "short" : "full",
-             static_cast<int>(topics_.productId().size()), topics_.productId().data(),
-             static_cast<int>(topics_.deviceId().size()), topics_.deviceId().data());
+    transport_->start();
 }
 
 void IotService::stop()
 {
-    mqttConnectedSlot_.disconnect();
-    mqttDisconnectedSlot_.disconnect();
-    mqttMessageSlot_.disconnect();
-    unsubscribeAll();
-    mqtt_ = nullptr;
+    if (transport_) {
+        transport_->stop();
+    }
+    transportConnectedSlot_.disconnect();
+    transportDisconnectedSlot_.disconnect();
+    transportMessageSlot_.disconnect();
     ESP_LOGI(TAG, "Stopped");
+}
+
+esp_err_t IotService::switchTransport(std::string_view name)
+{
+    if (!credentials_ || switching_) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (name != "mqtt" && name != "coap") {
+        return ESP_ERR_INVALID_ARG;
+    }
+#if !EMBED_APPLET_HAS_MQTT
+    if (name == "mqtt") {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+#endif
+#if !EMBED_APPLET_HAS_COAP
+    if (name == "coap") {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+#endif
+    if (transport_ && name == transport_->name()) {
+        return ESP_OK;
+    }
+#if EMBED_APPLET_HAS_COAP
+    if (name == "coap" && !credentials_->hasDtlsPsk()) {
+        ESP_LOGE(TAG, "switchTransport coap: no DTLS-PSK");
+        return ESP_ERR_INVALID_STATE;
+    }
+#endif
+
+    switching_ = true;
+    ESP_LOGW(TAG, "switchTransport %s → %s",
+             transport_ ? transport_->name() : "none",
+             std::string(name).c_str());
+
+    transportConnectedSlot_.disconnect();
+    transportDisconnectedSlot_.disconnect();
+    transportMessageSlot_.disconnect();
+    if (transport_) {
+        transport_->stop();
+        transport_.reset();
+    }
+    onDisconnected.emit(IotDisconnected{});
+
+#if EMBED_APPLET_HAS_MQTT
+    if (name == "mqtt") {
+        transport_ = std::make_unique<MqttTransport>(*credentials_);
+    } else
+#endif
+#if EMBED_APPLET_HAS_COAP
+    if (name == "coap") {
+        transport_ = std::make_unique<CoapTransport>(*credentials_);
+    } else
+#endif
+    {
+        switching_ = false;
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
+    transportConnectedSlot_.connect(transport_->onConnected);
+    transportDisconnectedSlot_.connect(transport_->onDisconnected);
+    transportMessageSlot_.connect(transport_->onMessage);
+    transport_->start();
+
+    switching_ = false;
+    return ESP_OK;
 }
 
 std::string IotService::allocRequestId()
@@ -55,22 +133,20 @@ std::string IotService::allocRequestId()
     return std::to_string(id);
 }
 
-int IotService::publishRaw(const std::string& topic,
-                                  std::string_view json,
-                                  int qos,
-                                  bool retain)
+int IotService::publishRaw(Channel ch, std::string_view json, int qos, bool retain)
 {
-    if (!mqtt_ || topic.empty() || json.empty()) return -1;
-    if (!mqtt_->isConnected()) {
-        ESP_LOGW(TAG, "publish: MQTT not connected (%s)", topic.c_str());
+    if (!transport_ || json.empty()) return -1;
+    if (!transport_->isConnected()) {
+        ESP_LOGW(TAG, "publish: %s not connected (%.*s)", transport_->name(),
+                 static_cast<int>(channelPath(ch).size()), channelPath(ch).data());
         return -1;
     }
-    return mqtt_->publish(topic.c_str(), json.data(), static_cast<int>(json.size()), qos, retain);
+    return transport_->send(ch, json, qos, retain);
 }
 
 int IotService::publishTelemetry(std::string_view json, int qos)
 {
-    return publishRaw(topics_.telemetryPublish(), json, qos);
+    return publishRaw(Channel::Telemetry, json, qos);
 }
 
 int IotService::publishTelemetry(const TelemetryBuilder& builder, int qos)
@@ -97,12 +173,12 @@ int IotService::publishTelemetry(const TelemetryBatch& batch, int qos)
 
 int IotService::publishEvents(std::string_view json, int qos)
 {
-    return publishRaw(topics_.eventsPost(), json, qos);
+    return publishRaw(Channel::Events, json, qos);
 }
 
 int IotService::publishAttributes(std::string_view json, int qos)
 {
-    return publishRaw(topics_.attributesReport(), json, qos);
+    return publishRaw(Channel::AttrReport, json, qos);
 }
 
 int IotService::publishAttributes(const AttributeBuilder& builder, int qos)
@@ -136,7 +212,7 @@ int IotService::requestAttributes(const AttributeRequestBuilder& request,
     withId.id(outRequestId);
     const std::string json = withId.build();
     if (json.empty()) return -1;
-    return publishRaw(topics_.attributesRequest(), json, qos);
+    return publishRaw(Channel::AttrRequest, json, qos);
 }
 
 int IotService::respondRpc(std::string_view requestId,
@@ -171,7 +247,7 @@ int IotService::respondRpc(std::string_view requestId,
     char* printed = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     if (!printed) return -1;
-    const int msgId = publishRaw(topics_.rpcResponse(), printed, qos);
+    const int msgId = publishRaw(Channel::RpcResponse, printed, qos);
     free(printed);
     return msgId;
 }
@@ -186,7 +262,7 @@ int IotService::requestNtp(std::string& outRequestId, int64_t deviceSendTimeMs, 
     char* printed = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     if (!printed) return -1;
-    const int msgId = publishRaw(topics_.ntpRequest(), printed, qos);
+    const int msgId = publishRaw(Channel::NtpRequest, printed, qos);
     free(printed);
     return msgId;
 }
@@ -204,7 +280,7 @@ int IotService::publishOtaVersion(std::string_view version,
     char* printed = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     if (!printed) return -1;
-    const int msgId = publishRaw(topics_.otaVersion(), printed, qos);
+    const int msgId = publishRaw(Channel::OtaVersion, printed, qos);
     free(printed);
     return msgId;
 }
@@ -224,7 +300,7 @@ int IotService::publishOtaQuery(std::string_view module,
     char* printed = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     if (!printed) return -1;
-    const int msgId = publishRaw(topics_.otaQuery(), printed, qos);
+    const int msgId = publishRaw(Channel::OtaQuery, printed, qos);
     free(printed);
     return msgId;
 }
@@ -244,60 +320,44 @@ int IotService::publishOtaProgress(std::string_view module,
     char* printed = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     if (!printed) return -1;
-    const int msgId = publishRaw(topics_.otaProgress(), printed, qos);
+    const int msgId = publishRaw(Channel::OtaProgress, printed, qos);
     free(printed);
     return msgId;
 }
 
 int IotService::publishLogs(std::string_view json, int qos)
 {
-    return publishRaw(topics_.logsReport(), json, qos);
+    return publishRaw(Channel::Logs, json, qos);
 }
 
-void IotService::onMqttConnected(const embed::MqttConnected& /*msg*/, void* ctx)
+void IotService::onTransportConnected(const TransportConnected& msg, void* ctx)
 {
     auto* self = static_cast<IotService*>(ctx);
-    ESP_LOGI(TAG, "MQTT connected — subscribing downstream");
-    self->subscribeAll();
+    ESP_LOGI(TAG, "%s session up (%s)", self->transport_->name(), msg.endpoint.c_str());
+    IotConnected out{};
+    out.endpoint = msg.endpoint.c_str();
+    self->onConnected.emit(out);
 }
 
-void IotService::onMqttDisconnected(const embed::MqttDisconnected& /*msg*/, void* ctx)
+void IotService::onTransportDisconnected(const TransportDisconnected& msg, void* ctx)
 {
     auto* self = static_cast<IotService*>(ctx);
-    ESP_LOGW(TAG, "MQTT disconnected");
-    self->subscribed_ = false;
+    ESP_LOGW(TAG, "%s session down (reason=%u)", self->transport_->name(), msg.reason);
+    IotDisconnected out{};
+    out.reason = msg.reason;
+    self->onDisconnected.emit(out);
 }
 
-void IotService::onMqttMessage(const embed::MqttMessageReceived& msg, void* ctx)
+void IotService::onTransportMessage(const TransportMessage& msg, void* ctx)
 {
     auto* self = static_cast<IotService*>(ctx);
-    self->handleMessage(msg.topic.c_str(),
+    self->handleMessage(msg.channel,
                         std::string_view(msg.payload.c_str(), msg.payload.size()));
 }
 
-void IotService::subscribeAll()
+void IotService::handleMessage(Channel ch, std::string_view payload)
 {
-    if (!mqtt_) return;
-    mqtt_->subscribe(topics_.downstreamSubscribe().c_str(), 1);
-    subscribed_ = true;
-    ESP_LOGI(TAG, "Subscribed: %s", topics_.downstreamSubscribe().c_str());
-}
-
-void IotService::unsubscribeAll()
-{
-    if (!mqtt_ || !subscribed_) return;
-    mqtt_->unsubscribe(topics_.downstreamSubscribe().c_str());
-    subscribed_ = false;
-}
-
-void IotService::handleMessage(std::string_view topic, std::string_view payload)
-{
-    // Short-style `v1/#` also delivers device uplinks — ignore them.
-    if (Topics::isUplink(topic)) {
-        return;
-    }
-
-    if (Topics::isRpcRequest(topic)) {
+    if (ch == Channel::RpcRequest) {
         RpcRequest req{};
         if (!parseRpcRequest(payload, req)) {
             ESP_LOGW(TAG, "RPC request: invalid JSON");
@@ -312,7 +372,7 @@ void IotService::handleMessage(std::string_view topic, std::string_view payload)
         return;
     }
 
-    if (Topics::isAttributeResponse(topic)) {
+    if (ch == Channel::AttrResponse) {
         AttributeResponse res{};
         const std::string id = parseJsonId(payload);
         res.requestId = id.c_str();
@@ -321,14 +381,14 @@ void IotService::handleMessage(std::string_view topic, std::string_view payload)
         return;
     }
 
-    if (Topics::isAttributeUpdate(topic)) {
+    if (ch == Channel::AttrUpdate) {
         AttributeUpdate upd{};
         upd.payload.assign(payload.data(), payload.size());
         onAttributeUpdate.emit(upd);
         return;
     }
 
-    if (Topics::isNtpResponse(topic)) {
+    if (ch == Channel::NtpResponse) {
         NtpResponse res{};
         const std::string id = parseJsonId(payload);
         res.requestId = id.c_str();
@@ -337,18 +397,24 @@ void IotService::handleMessage(std::string_view topic, std::string_view payload)
             cJSON* a = cJSON_GetObjectItemCaseSensitive(root, "deviceSendTime");
             cJSON* b = cJSON_GetObjectItemCaseSensitive(root, "serverRecvTime");
             cJSON* c = cJSON_GetObjectItemCaseSensitive(root, "serverSendTime");
+            cJSON* st = cJSON_GetObjectItemCaseSensitive(root, "serverTime");
             if (cJSON_IsNumber(a)) res.deviceSendTime = static_cast<int64_t>(a->valuedouble);
             if (cJSON_IsNumber(b)) res.serverRecvTime = static_cast<int64_t>(b->valuedouble);
             if (cJSON_IsNumber(c)) res.serverSendTime = static_cast<int64_t>(c->valuedouble);
+            // CoAP shorthand: {"serverTime":…} — treat as serverSendTime.
+            if (res.serverSendTime == 0 && cJSON_IsNumber(st)) {
+                res.serverSendTime = static_cast<int64_t>(st->valuedouble);
+                if (res.serverRecvTime == 0) res.serverRecvTime = res.serverSendTime;
+            }
             cJSON_Delete(root);
         }
         onNtpResponse.emit(res);
         return;
     }
 
-    if (Topics::isOtaUpdate(topic)) {
+    if (ch == Channel::OtaUpdate) {
         ESP_LOGI(TAG, "OTA update on %.*s (%u bytes)",
-                 static_cast<int>(topic.size()), topic.data(),
+                 static_cast<int>(channelPath(ch).size()), channelPath(ch).data(),
                  static_cast<unsigned>(payload.size()));
         OtaUpdate upd{};
         upd.payload.assign(payload.data(), payload.size());
@@ -356,9 +422,9 @@ void IotService::handleMessage(std::string_view topic, std::string_view payload)
         return;
     }
 
-    if (Topics::isOtaCancel(topic)) {
+    if (ch == Channel::OtaCancel) {
         ESP_LOGI(TAG, "OTA cancel on %.*s",
-                 static_cast<int>(topic.size()), topic.data());
+                 static_cast<int>(channelPath(ch).size()), channelPath(ch).data());
         OtaCancel cancel{};
         cancel.payload.assign(payload.data(), payload.size());
         onOtaCancel.emit(cancel);

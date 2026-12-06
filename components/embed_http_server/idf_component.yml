@@ -1,0 +1,5 @@
+dependencies:
+  idf:
+    version: '>=5.5'
+description: Thin HTTP server wrapper (esp_http_server) for portal / MJPEG
+version: 1.0.0

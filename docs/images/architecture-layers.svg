@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="400" viewBox="0 0 760 400" role="img" aria-labelledby="title desc">
+  <title id="title">embed-framework runtime layers</title>
+  <desc id="desc">Cogitor platform over applets over services over embed and ESP-IDF</desc>
+  <defs>
+    <style>
+      .box { stroke-width: 1.5; }
+      .t1 { font: 600 15px ui-sans-serif, system-ui, sans-serif; fill: #0f172a; }
+      .t2 { font: 400 12px ui-sans-serif, system-ui, sans-serif; fill: #334155; }
+      .conn { stroke: #64748b; stroke-width: 2; fill: none; marker-end: url(#arrow); }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/>
+    </marker>
+  </defs>
+
+  <rect class="box" x="40" y="16" width="680" height="64" rx="10" fill="#e0f2fe" stroke="#0284c7"/>
+  <text class="t1" x="60" y="42">Cogitor IoT Platform</text>
+  <text class="t2" x="60" y="62">MQTT or CoAP · RPC applet/cmd · reported features / apps / transport</text>
+
+  <path class="conn" d="M380 80 L380 96"/>
+
+  <rect class="box" x="40" y="96" width="680" height="72" rx="10" fill="#ede9fe" stroke="#7c3aed"/>
+  <text class="t1" x="60" y="122">Applets (operator façade)</text>
+  <text class="t2" x="60" y="142">iot · mqtt · coap · led · garland · lua · uart · rpc</text>
+  <text class="t2" x="60" y="158">Roles: Core / Transport / Normal · manifest.ui + config-set</text>
+
+  <path class="conn" d="M380 168 L380 184"/>
+  <text class="t2" x="392" y="180">gates / owns</text>
+
+  <rect class="box" x="40" y="184" width="680" height="72" rx="10" fill="#dcfce7" stroke="#16a34a"/>
+  <text class="t1" x="60" y="210">Services (ServiceRegistry)</text>
+  <text class="t2" x="60" y="230">Wifi · MqttService · IotService · LedStrip · Metrics · Ntp · Log · Ota · …</text>
+  <text class="t2" x="60" y="246">Signal/Slot on embed_evt · FreeRTOS tasks for blocking work</text>
+
+  <path class="conn" d="M380 256 L380 272"/>
+
+  <rect class="box" x="40" y="272" width="680" height="96" rx="10" fill="#f1f5f9" stroke="#475569"/>
+  <text class="t1" x="60" y="298">embed core + ESP-IDF</text>
+  <text class="t2" x="60" y="318">Service · EventLoop · crypto · NVS fctry · SPIFFS /storage</text>
+  <text class="t2" x="60" y="334">FreeRTOS · drivers · Secure Boot / flash encryption friendly</text>
+  <text class="t2" x="60" y="350">third_party: libcoap · Lua 5.4</text>
+</svg>

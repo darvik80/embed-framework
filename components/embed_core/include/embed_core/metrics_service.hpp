@@ -18,7 +18,7 @@ static_assert(embed::Message<CustomMetricEntry>);
 
 /// Emitted periodically by MetricsService with system metrics.
 struct MetricsCollected {
-    int64_t timestamp = 0;              // Unix timestamp in ms
+    int64_t timestamp = 0;              // Unix timestamp in ms; 0 = clock not synchronized yet
     uint8_t cpuUsagePercent = 0;        // CPU load 0-100
 
     // Memory
@@ -81,6 +81,14 @@ public:
     /// Stops and deletes the collection timer.
     void stop() override;
 
+    /// Change collection period (ms). Clamped to ≥1000. Restarts timer if running.
+    void setIntervalMs(uint32_t intervalMs);
+    [[nodiscard]] uint32_t intervalMs() const { return intervalMs_; }
+
+    /// When false, timer does not emit (local + cloud consumers pause).
+    void setCollectEnabled(bool on);
+    [[nodiscard]] bool collectEnabled() const { return collectEnabled_; }
+
     /// Signal emitted after each metrics collection cycle.
     Signal<MetricsCollected> onMetricsCollected;
 
@@ -96,8 +104,11 @@ public:
 private:
     // Timer
     esp_timer_handle_t timer_ = nullptr;
+    uint32_t intervalMs_ = 10000;
+    bool collectEnabled_ = true;
     static void timerCallback(void* arg);
     void collectAndEmit();
+    void restartTimer();
 
     // Collection helpers
     uint8_t collectCpuLoad();

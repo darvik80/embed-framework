@@ -1,0 +1,46 @@
+menu "Embed Applets"
+
+    config EMBED_APPLET_MQTT
+        bool "Builtin transport: MQTT"
+        default y
+        help
+            Compile MQTT transport applet and cogitor MqttTransport.
+            When disabled, MQTT does not appear in features/apps/available
+            and applet transport.set cannot select it.
+
+    config EMBED_APPLET_COAP
+        bool "Builtin transport: CoAP (DTLS-PSK)"
+        default y
+        help
+            Compile CoAP transport applet, CoapTransport, and link embed_coap /
+            libcoap. When disabled, CoAP is absent from the image and RPC.
+
+    config EMBED_APPLET_UART
+        bool "Builtin applet: UART console"
+        default y
+        help
+            Operator console over UART (!PING, !APPS, !START, !PUT, …).
+            Same command set as the rpc applet.
+
+    config EMBED_APPLET_UART_PORT
+        int "UART port for console applet"
+        depends on EMBED_APPLET_UART
+        range 0 2
+        default 0
+        help
+            UART_NUM for the uart applet. If the IDF console already owns this
+            port, the applet reuses the installed driver.
+
+    config EMBED_APPLET_UART_BAUD
+        int "UART baud rate"
+        depends on EMBED_APPLET_UART
+        default 115200
+
+    config EMBED_APPLET_RPC
+        bool "Builtin applet: RPC console"
+        default y
+        help
+            Exposes Cogitor RPC method `cmd` with the uart command set (filtered:
+            no !REBOOT / streaming on cmd; file transfer via applet install-*).
+
+endmenu

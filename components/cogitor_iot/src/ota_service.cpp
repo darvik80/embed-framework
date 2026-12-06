@@ -3,11 +3,9 @@
 #include "embed/registry.hpp"
 #include "embed/crypto.hpp"
 #include "embed_core/firmware_slot.hpp"
-#include "embed_core/mqtt_service.hpp"
+#include "embed_http_client/http_client.hpp"
 #include "cJSON.h"
 #include "esp_app_desc.h"
-#include "esp_crt_bundle.h"
-#include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
@@ -58,10 +56,7 @@ void OtaService::start()
     updateSlot_.connect(iot_->onOtaUpdate);
     cancelSlot_.connect(iot_->onOtaCancel);
 
-    auto* mqtt = embed::ServiceRegistry::instance().getService<embed::MqttService>();
-    if (mqtt) {
-        mqttConnectedSlot_.connect(mqtt->onConnected);
-    }
+    transportConnectedSlot_.connect(iot_->onConnected);
 
     const esp_partition_t* running = esp_ota_get_running_partition();
     esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
@@ -93,7 +88,7 @@ void OtaService::stop()
     }
     updateSlot_.disconnect();
     cancelSlot_.disconnect();
-    mqttConnectedSlot_.disconnect();
+    transportConnectedSlot_.disconnect();
     iot_ = nullptr;
 }
 
@@ -115,7 +110,7 @@ void OtaService::confirmPendingImage()
     }
 }
 
-void OtaService::onMqttConnected(const embed::MqttConnected&, void* ctx)
+void OtaService::onTransportConnected(const IotConnected&, void* ctx)
 {
     static_cast<OtaService*>(ctx)->confirmPendingImage();
 }
@@ -176,6 +171,12 @@ bool OtaService::parseFirmware(std::string_view json, Firmware& out)
 
 void OtaService::handleUpdate(std::string_view payload)
 {
+    if (!enabled_) {
+        ESP_LOGW(TAG, "OTA update ignored — otaEnabled=false");
+        report("main", -1, "ota disabled");
+        return;
+    }
+
     ESP_LOGI(TAG, "OTA update payload (%u bytes): %.*s",
              static_cast<unsigned>(payload.size()),
              static_cast<int>(payload.size()), payload.data());
@@ -295,29 +296,19 @@ void OtaService::perform(const Firmware& fw)
         return;
     }
 
-    esp_http_client_config_t httpCfg = {};
+    embed::HttpClient http;
+    embed::HttpClient::GetConfig httpCfg;
     httpCfg.url = fw.url.c_str();
-    httpCfg.timeout_ms = 30000;
-    httpCfg.buffer_size = kHttpBuf;
-    httpCfg.keep_alive_enable = true;
-    if (fw.url.rfind("https://", 0) == 0) {
-        httpCfg.crt_bundle_attach = esp_crt_bundle_attach;
-    }
-
-    esp_http_client_handle_t http = esp_http_client_init(&httpCfg);
-    if (!http) {
-        esp_ota_abort(ota);
-        report(fw.module.c_str(), -1, "http client init failed");
-        return;
-    }
-    if (esp_http_client_open(http, 0) != ESP_OK) {
-        esp_http_client_cleanup(http);
+    httpCfg.timeoutMs = 30000;
+    httpCfg.bufferSize = kHttpBuf;
+    httpCfg.useCrtBundle = (fw.url.rfind("https://", 0) == 0);
+    if (http.openGet(httpCfg) != ESP_OK) {
         esp_ota_abort(ota);
         report(fw.module.c_str(), -1, "http connect failed");
         return;
     }
 
-    int contentLength = esp_http_client_fetch_headers(http);
+    int contentLength = http.contentLength();
     if (contentLength <= 0 && fw.size > 0) {
         contentLength = fw.size;
     }
@@ -330,15 +321,15 @@ void OtaService::perform(const Firmware& fw)
 
     while (true) {
         if (cancel_.load()) {
-            esp_http_client_cleanup(http);
+            http.close();
             esp_ota_abort(ota);
             report(fw.module.c_str(), -4, "cancelled");
             return;
         }
 
-        const int n = esp_http_client_read(http, buf, kHttpBuf);
+        const int n = http.read(buf, kHttpBuf);
         if (n < 0) {
-            esp_http_client_cleanup(http);
+            http.close();
             esp_ota_abort(ota);
             report(fw.module.c_str(), -1, "http read error");
             return;
@@ -347,7 +338,7 @@ void OtaService::perform(const Firmware& fw)
 
         sha.update(reinterpret_cast<const uint8_t*>(buf), static_cast<size_t>(n));
         if (esp_ota_write(ota, buf, n) != ESP_OK) {
-            esp_http_client_cleanup(http);
+            http.close();
             esp_ota_abort(ota);
             report(fw.module.c_str(), -3, "flash write failed");
             return;
@@ -363,7 +354,7 @@ void OtaService::perform(const Firmware& fw)
         }
     }
 
-    esp_http_client_cleanup(http);
+    http.close();
     ESP_LOGI(TAG, "Download complete, %d bytes", total);
 
     uint8_t digest[32]{};

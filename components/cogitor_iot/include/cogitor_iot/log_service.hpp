@@ -1,7 +1,6 @@
 #pragma once
 
 #include "embed/embed.hpp"
-#include "embed_core/mqtt_service.hpp"
 #include "cogitor_iot/cogitor_iot_service.hpp"
 
 #include <cstdint>
@@ -24,12 +23,18 @@ public:
     void start() override;
     void stop() override;
 
-    /// Set minimum level to forward (0=ERROR … 4=VERBOSE, -1=disable).
+    /// Set minimum level to forward (0=ERROR … 4=VERBOSE).
     void setMinLevel(int level) { minLevel_ = level; }
+    [[nodiscard]] int minLevel() const { return minLevel_; }
+
+    /// When false, console logging stays; cloud upload is paused.
+    void setUploadEnabled(bool on) { uploadEnabled_ = on; }
+    [[nodiscard]] bool uploadEnabled() const { return uploadEnabled_; }
 
 private:
     IotService* iot_ = nullptr;
-    int minLevel_ = 1; // WARN and above by default
+    int minLevel_ = 2; // INFO and above by default
+    bool uploadEnabled_ = true;
 
     // Original vprintf — restored on stop.
     vprintf_like_t originalVprintf_ = nullptr;

@@ -16,6 +16,7 @@ idf_component_register(
     REQUIRES
         embed
         embed_core
+        embed_mqtt
         mqtt
         esp_wifi
         esp_https_ota
@@ -27,3 +28,6 @@ idf_component_register(
         hal
         freertos
 )
+
+target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_20)
+target_compile_options(${COMPONENT_LIB} PRIVATE -fno-exceptions)

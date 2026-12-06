@@ -3,6 +3,7 @@
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "nvs_flash.h"
+#include "sdkconfig.h"
 
 namespace embed {
 
@@ -13,18 +14,65 @@ namespace {
 bool g_inited = false;
 bool g_fctryOk = false;
 
+// NVS encryption keys live in a 'nvs_keys' partition (always flash-encrypted by FE).
+// The 'nvs' and 'fctry' partitions must NOT carry the generic 'encrypted' flag:
+// IDF refuses to mount them (ESP_ERR_NVS_WRONG_ENCRYPTION) and NVS encryption
+// is used instead.
+constexpr const char* kKeysPartition = "nvs_key";
+
+#ifdef CONFIG_NVS_ENCRYPTION
+nvs_sec_cfg_t g_secCfg{};
+bool g_secCfgReady = false;
+
+esp_err_t loadSecCfg()
+{
+    if (g_secCfgReady) {
+        return ESP_OK;
+    }
+    const esp_partition_t* keys = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS_KEYS, kKeysPartition);
+    if (!keys) {
+        ESP_LOGE(TAG, "NVS keys partition '%s' not found", kKeysPartition);
+        return ESP_ERR_NOT_FOUND;
+    }
+    esp_err_t err = nvs_flash_read_security_cfg(keys, &g_secCfg);
+    if (err == ESP_ERR_NVS_KEYS_NOT_INITIALIZED) {
+        ESP_LOGW(TAG, "NVS keys empty, generating (first boot)");
+        err = nvs_flash_generate_keys(keys, &g_secCfg);
+    }
+    if (err == ESP_OK) {
+        g_secCfgReady = true;
+    }
+    return err;
+}
+#endif
+
+esp_err_t initPartition(const char* label)
+{
+#ifdef CONFIG_NVS_ENCRYPTION
+    esp_err_t err = loadSecCfg();
+    if (err != ESP_OK) {
+        return err;
+    }
+    return label ? nvs_flash_secure_init_partition(label, &g_secCfg)
+                 : nvs_flash_secure_init(&g_secCfg);
+#else
+    return label ? nvs_flash_init_partition(label) : nvs_flash_init();
+#endif
+}
+
+esp_err_t erasePartition(const char* label)
+{
+    return label ? nvs_flash_erase_partition(label) : nvs_flash_erase();
+}
+
 esp_err_t initOne(const char* label)
 {
-    esp_err_t err = label ? nvs_flash_init_partition(label) : nvs_flash_init();
+    esp_err_t err = initPartition(label);
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_LOGW(TAG, "%s NVS erase (no pages / version)", label ? label : "nvs");
-        if (label) {
-            nvs_flash_erase_partition(label);
-            err = nvs_flash_init_partition(label);
-        } else {
-            nvs_flash_erase();
-            err = nvs_flash_init();
-        }
+        erasePartition(label);
+        err = initPartition(label);
     }
     return err;
 }
@@ -191,7 +239,7 @@ esp_err_t NvsStore::eraseFactoryPartition()
     if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) {
         return err;
     }
-    err = nvs_flash_init_partition(kFactoryPartition);
+    err = initPartition(kFactoryPartition);
     g_fctryOk = (err == ESP_OK);
     return err;
 }

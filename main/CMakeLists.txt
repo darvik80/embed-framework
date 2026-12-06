@@ -1,8 +1,24 @@
+set(MAIN_REQUIRES
+    embed
+    embed_core
+    embed_mqtt
+    embed_extra
+    cogitor_iot
+    embed_applet
+    embed_lua
+    esp_driver_gpio
+    esp_driver_uart
+    esp_timer
+    log
+    freertos
+    esp_app_format
+    esp_system
+)
+
 idf_component_register(
     SRCS "main.cpp"
     INCLUDE_DIRS "."
-    REQUIRES embed embed_core embed_extra cogitor_iot
-             esp_driver_gpio esp_timer log freertos esp_app_format esp_system
+    REQUIRES ${MAIN_REQUIRES}
 )
 
 # Ensure libhal.a is linked after libmbedcrypto.a to resolve sha_hal_* symbols

@@ -1,4 +1,4 @@
-version: "1.1.0"
+version: "1.2.0"
 description: "ESP32 camera, MJPEG, and WS2812 LED strip for embed-framework"
 dependencies:
   idf: ">=5.5"

@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="320" viewBox="0 0 720 320" role="img" aria-labelledby="title desc">
+  <title id="title">Normal applet lifecycle</title>
+  <desc id="desc">Stopped, Running, and Failed states for Normal applets; Core and Transport notes</desc>
+  <defs>
+    <style>
+      .box { stroke-width: 1.5; }
+      .t1 { font: 600 14px ui-sans-serif, system-ui, sans-serif; fill: #0f172a; }
+      .t2 { font: 400 12px ui-sans-serif, system-ui, sans-serif; fill: #334155; }
+      .lab { font: 400 11px ui-sans-serif, system-ui, sans-serif; fill: #475569; }
+      .conn { stroke: #64748b; stroke-width: 2; fill: none; marker-end: url(#arrow); }
+      .note { fill: #f8fafc; stroke: #94a3b8; stroke-width: 1.25; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/>
+    </marker>
+  </defs>
+
+  <rect class="box" x="48" y="88" width="140" height="64" rx="10" fill="#f1f5f9" stroke="#475569"/>
+  <text class="t1" x="78" y="126">Stopped</text>
+
+  <rect class="box" x="290" y="88" width="140" height="64" rx="10" fill="#dcfce7" stroke="#16a34a"/>
+  <text class="t1" x="322" y="126">Running</text>
+
+  <rect class="box" x="532" y="88" width="140" height="64" rx="10" fill="#fee2e2" stroke="#dc2626"/>
+  <text class="t1" x="572" y="126">Failed</text>
+
+  <path class="conn" d="M188 112 L290 112"/>
+  <text class="lab" x="218" y="104">start</text>
+
+  <path class="conn" d="M290 132 L188 132"/>
+  <text class="lab" x="220" y="152">stop</text>
+
+  <path class="conn" d="M430 120 L532 120"/>
+  <text class="lab" x="450" y="112">hard error</text>
+
+  <path class="conn" d="M532 152 C 480 210 360 210 290 152"/>
+  <text class="lab" x="380" y="208">stop</text>
+
+  <rect class="note" x="48" y="240" width="624" height="56" rx="10"/>
+  <text class="t2" x="64" y="264">Wire names: enabled / disabled / failed. Core iot: stop pauses feature gates only.</text>
+  <text class="t2" x="64" y="282">Transport mqtt|coap: switch via transport.set (NVS + reboot), not plain start/stop.</text>
+</svg>

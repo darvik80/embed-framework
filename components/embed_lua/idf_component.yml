@@ -1,0 +1,2 @@
+﻿description: "Builtin Lua applet — one user script + gpio/led/iot bindings"
+version: "1.0.0"

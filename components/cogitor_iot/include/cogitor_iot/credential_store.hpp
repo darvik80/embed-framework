@@ -19,6 +19,9 @@ std::optional<CogitorCredentials> loadOrSeedCredentials(
     std::string_view seedAccessToken,
     TopicStyle seedStyle,
     bool seedUseTls,
-    uint16_t seedPort);
+    uint16_t seedPort,
+    std::string_view seedDtlsPsk = {},
+    std::string_view seedCoapHost = {},
+    uint16_t seedCoapPort = 0);
 
 } // namespace cogitor::iot

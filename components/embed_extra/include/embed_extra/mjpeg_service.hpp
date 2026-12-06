@@ -2,7 +2,7 @@
 
 #include "embed/embed.hpp"
 #include "embed_extra/camera_service.hpp"
-#include "esp_http_server.h"
+#include "embed_http_server/http_server.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 
@@ -33,7 +33,7 @@ public:
     void stop() override;
 
 private:
-    httpd_handle_t        server_    = nullptr;
+    HttpServer            http_;
     QueueHandle_t         queue_     = nullptr;
     Slot<CameraFrame>     frameSlot_;
 

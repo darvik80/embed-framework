@@ -1,8 +1,9 @@
 #pragma once
 
-#include "embed_core/mqtt_credentials.hpp"
+#include "embed_mqtt/mqtt_credentials.hpp"
 #include "cogitor_iot/topics.hpp"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -50,6 +51,10 @@ public:
     const char* username() const override { return username_.c_str(); }
     const char* password() const override { return password_.c_str(); }
 
+    /// Platform CA (certs/cogitor_ca.pem, embedded). Used only for mqtts:// / wss://.
+    const char* cert() const override;
+    size_t certLen() const override;
+
     const char* willTopic() const override { return willTopic_.c_str(); }
     const char* willMessage() const override { return willMessage_.c_str(); }
     size_t willMessageLen() const override { return willMessage_.size(); }
@@ -68,9 +73,25 @@ public:
     [[nodiscard]] std::string_view deviceId() const { return deviceId_; }
     [[nodiscard]] std::string_view host() const { return host_; }
 
+    /// CoAP DTLS-PSK material. Hex string of 32 bytes (64 chars) from the platform
+    /// `dtls.psk`. Returns false and leaves the object unchanged on bad input.
+    bool setDtlsPsk(std::string_view hex);
+    [[nodiscard]] bool hasDtlsPsk() const { return hasPsk_; }
+    [[nodiscard]] const std::array<uint8_t, 32>& dtlsPsk() const { return psk_; }
+
+    /// CoAP DTLS endpoint. Host defaults to the broker host, port to 5684.
+    void setCoapEndpoint(std::string_view host, uint16_t port);
+    [[nodiscard]] std::string_view coapHost() const { return coapHost_; }
+    [[nodiscard]] uint16_t coapPort() const { return coapPort_; }
+
     [[nodiscard]] static std::string makeOfflineStatusJson(const char* reason = "lwt");
 
 private:
+    std::array<uint8_t, 32> psk_{};
+    bool hasPsk_ = false;
+    std::string coapHost_;
+    uint16_t coapPort_ = 5684;
+
     std::string productId_;
     std::string deviceId_;
     std::string username_;

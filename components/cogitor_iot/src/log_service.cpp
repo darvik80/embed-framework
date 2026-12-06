@@ -133,8 +133,9 @@ int LogService::logVprintf(const char* fmt, va_list ap)
         va_end(apCopy);
     }
 
-    // Capture for MQTT forwarding.
-    if (g_logService && !g_logService->publishing_ && g_logService->iot_) {
+    // Capture for cloud upload (optional).
+    if (g_logService && g_logService->uploadEnabled_ && !g_logService->publishing_ &&
+        g_logService->iot_) {
         int level = 2;
         const char* tag = "";
         char msg[384];
@@ -199,6 +200,11 @@ void LogService::stop()
 void LogService::appendEntry(int level, const char* tag, const char* msg)
 {
     const int64_t ts = epochMs();
+    // Clock not synced yet (SNTP pending): gettimeofday() is ~1970. Don't ship bogus stamps.
+    constexpr int64_t kMinValidEpochMs = 1700000000000LL;   // 2023-11-14
+    if (ts < kMinValidEpochMs) {
+        return;
+    }
 
     // Build a single JSON object: {"ts":...,"level":"...","module":"...","message":"..."}
     char entry[512];

@@ -70,7 +70,7 @@ TelemetryBuilder MetricsTelemetryBridge::buildFromMetrics(const embed::MetricsCo
 void MetricsTelemetryBridge::onMetrics(const embed::MetricsCollected& msg, void* ctx)
 {
     auto* self = static_cast<MetricsTelemetryBridge*>(ctx);
-    if (!self->iot_) return;
+    if (!self->iot_ || !self->publishEnabled_) return;
 
     TelemetryBuilder b = buildFromMetrics(msg);
     if (self->iot_->publishTelemetry(b) < 0) {

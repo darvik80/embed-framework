@@ -1,8 +1,10 @@
 #include "cogitor_iot/rpc_params.hpp"
 
 #include "cJSON.h"
+#include "esp_log.h"
 
 #include <cstdlib>
+#include <cstring>
 #include <utility>
 
 namespace cogitor::iot {
@@ -111,6 +113,35 @@ std::string RpcParams::getString(const char* key, const char* fallback) const
     return fallback ? std::string(fallback) : std::string{};
 }
 
+bool RpcParams::getJson(const char* key, std::string& out) const
+{
+    cJSON* it = item(key);
+    if (!it) return false;
+    if (cJSON_IsString(it) && it->valuestring) {
+        out = it->valuestring;
+        return true;
+    }
+    char* printed = cJSON_PrintUnformatted(it);
+    if (!printed) return false;
+    out = printed;
+    free(printed);
+    return true;
+}
+
+std::string RpcParams::dump() const
+{
+    if (!root_) {
+        return "{}";
+    }
+    char* printed = cJSON_PrintUnformatted(root_);
+    if (!printed) {
+        return "{}";
+    }
+    std::string out = printed;
+    free(printed);
+    return out;
+}
+
 bool parseRpcRequest(std::string_view payload, RpcRequest& out)
 {
     out = RpcRequest{};
@@ -140,6 +171,15 @@ bool parseRpcRequest(std::string_view payload, RpcRequest& out)
     if (params) {
         char* printed = cJSON_PrintUnformatted(params);
         if (printed) {
+            const size_t n = std::strlen(printed);
+            if (n > decltype(out.params)::capacity()) {
+                ESP_LOGE("RpcParams", "params truncated (%u > %u) — drop RPC",
+                         static_cast<unsigned>(n),
+                         static_cast<unsigned>(decltype(out.params)::capacity()));
+                free(printed);
+                cJSON_Delete(root);
+                return false;
+            }
             out.params = printed;
             free(printed);
         }

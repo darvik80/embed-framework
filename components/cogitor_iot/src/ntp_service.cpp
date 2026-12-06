@@ -23,13 +23,12 @@ void NtpService::start()
 {
     auto& reg = embed::ServiceRegistry::instance();
     iot_ = reg.getService<IotService>();
-    auto* mqtt = reg.getService<embed::MqttService>();
-    if (!iot_ || !mqtt) {
-        ESP_LOGE(TAG, "IotService/MqttService missing");
+    if (!iot_) {
+        ESP_LOGE(TAG, "IotService missing");
         return;
     }
 
-    connectedSlot_.connect(mqtt->onConnected);
+    connectedSlot_.connect(iot_->onConnected);
     ntpResponseSlot_.connect(iot_->onNtpResponse);
 
     const esp_timer_create_args_t args = {
@@ -62,10 +61,20 @@ int64_t NtpService::nowMs() const
     return epochMs() + offsetMs_;
 }
 
-void NtpService::onConnected(const embed::MqttConnected&, void* ctx)
+void NtpService::setEnabled(bool on)
+{
+    enabled_ = on;
+    if (!on && resyncTimer_) {
+        esp_timer_stop(resyncTimer_);
+    } else if (on && iot_ && iot_->isConnected()) {
+        sendRequest();
+    }
+}
+
+void NtpService::onConnected(const IotConnected&, void* ctx)
 {
     auto* self = static_cast<NtpService*>(ctx);
-    if (!self->iot_) return;
+    if (!self->iot_ || !self->enabled_) return;
     self->sendRequest();
 }
 
@@ -74,7 +83,8 @@ void NtpService::onNtpResponse(const NtpResponse& res, void* ctx)
     auto* self = static_cast<NtpService*>(ctx);
     if (!self->iot_) return;
 
-    if (self->pendingRequestId_ != res.requestId.c_str()) {
+    // CoAP may omit/echo id differently — accept empty id while one request pending.
+    if (!res.requestId.empty() && self->pendingRequestId_ != res.requestId.c_str()) {
         ESP_LOGW(TAG, "NTP response id=%s != pending=%s — ignoring",
                  res.requestId.c_str(),
                  self->pendingRequestId_.c_str());
@@ -82,13 +92,20 @@ void NtpService::onNtpResponse(const NtpResponse& res, void* ctx)
     }
 
     const int64_t deviceRecvTime = epochMs();
-    const int64_t rtt = deviceRecvTime - res.deviceSendTime;
-    if (rtt < 0 || rtt > 30000) {
-        ESP_LOGW(TAG, "NTP RTT out of range: %lld ms", static_cast<long long>(rtt));
-        return;
+    int64_t rtt = 0;
+    if (res.deviceSendTime > 0) {
+        rtt = deviceRecvTime - res.deviceSendTime;
+        if (rtt < 0 || rtt > 30000) {
+            ESP_LOGW(TAG, "NTP RTT out of range: %lld ms", static_cast<long long>(rtt));
+            return;
+        }
     }
 
-    // serverTime ≈ serverSendTime + RTT/2
+    // serverTime ≈ serverSendTime + RTT/2 (RTT=0 when only serverTime provided)
+    if (res.serverSendTime <= 0) {
+        ESP_LOGW(TAG, "NTP response missing serverSendTime");
+        return;
+    }
     const int64_t serverTime = res.serverSendTime + rtt / 2;
     const int64_t offset = serverTime - deviceRecvTime;
 
@@ -103,7 +120,7 @@ void NtpService::onNtpResponse(const NtpResponse& res, void* ctx)
 void NtpService::resyncCallback(void* arg)
 {
     auto* self = static_cast<NtpService*>(arg);
-    if (self->iot_) {
+    if (self->iot_ && self->enabled_) {
         ESP_LOGD(TAG, "Periodic NTP resync");
         self->sendRequest();
     }
@@ -111,7 +128,7 @@ void NtpService::resyncCallback(void* arg)
 
 void NtpService::sendRequest()
 {
-    if (!iot_) return;
+    if (!iot_ || !enabled_) return;
     const int64_t sendTime = epochMs();
     const int msgId = iot_->requestNtp(pendingRequestId_, sendTime, 1);
     if (msgId < 0) {

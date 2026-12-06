@@ -1,4 +1,4 @@
-#include "embed_core/mqtt_service.hpp"
+#include "embed_mqtt/mqtt_service.hpp"
 
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
@@ -11,7 +11,7 @@
 
 #if defined(CONFIG_MQTT_PROTOCOL_5) && defined(CONFIG_EMBED_MQTT_PROTOCOL_5) && \
     CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX > 0
-#include "embed_core/topic_alias_map.hpp"
+#include "embed_mqtt/topic_alias_map.hpp"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #endif
@@ -71,8 +71,30 @@ void MqttService::stop() {
 
 // ── WiFi signal handlers ────────────────────────────────────────────────
 
+void MqttService::setBrokerEnabled(bool enabled)
+{
+    if (brokerEnabled_ == enabled) {
+        return;
+    }
+    brokerEnabled_ = enabled;
+    if (!enabled) {
+        ESP_LOGI(TAG, "broker disabled — stopping MQTT session");
+        if (reconnectTimer_) {
+            esp_timer_stop(reconnectTimer_);
+        }
+        handle(MqttStopEvent{});
+        return;
+    }
+    ESP_LOGI(TAG, "broker enabled — requesting MQTT connect");
+    handle(MqttStartEvent{});
+}
+
 void MqttService::onWifiConnected(const WifiConnected& /*msg*/, void* ctx) {
     auto* self = static_cast<MqttService*>(ctx);
+    if (!self->brokerEnabled_) {
+        ESP_LOGI(TAG, "WiFi connected, MQTT broker held off");
+        return;
+    }
     ESP_LOGI(TAG, "WiFi connected, starting MQTT...");
     self->handle(MqttStartEvent{});
 }
@@ -170,6 +192,10 @@ void MqttService::onStateChanged(const Nothing&) {
 
 void MqttService::reconnectTimerCallback(void* arg) {
     auto* self = static_cast<MqttService*>(arg);
+    if (!self->brokerEnabled_) {
+        ESP_LOGI(TAG, "Reconnect timer ignored — broker disabled");
+        return;
+    }
     ESP_LOGI(TAG, "Reconnect timer fired, attempting connection...");
     self->handle(MqttStartEvent{});
 }
@@ -333,12 +359,22 @@ void MqttService::processMqttEvent(int32_t event_id, void* event_data) {
         break;
     }
 
-    case MQTT_EVENT_SUBSCRIBED:
-        ESP_LOGD(TAG, "MQTT subscribed, msg_id=%d", event->msg_id);
+    case MQTT_EVENT_SUBSCRIBED: {
+        const bool failed = event->error_handle &&
+            event->error_handle->error_type == MQTT_ERROR_TYPE_SUBSCRIBE_FAILED;
+        ESP_LOGI(TAG, "MQTT SUBACK msg_id=%d %s", event->msg_id,
+                 failed ? "FAILED" : "ok");
+        if (event->data && event->data_len > 0) {
+            for (int i = 0; i < event->data_len; ++i) {
+                ESP_LOGI(TAG, "  suback[%d]=0x%02x", i,
+                         static_cast<unsigned>(static_cast<uint8_t>(event->data[i])));
+            }
+        }
         break;
+    }
 
     case MQTT_EVENT_UNSUBSCRIBED:
-        ESP_LOGD(TAG, "MQTT unsubscribed, msg_id=%d", event->msg_id);
+        ESP_LOGI(TAG, "MQTT UNSUBACK msg_id=%d", event->msg_id);
         break;
 
     case MQTT_EVENT_PUBLISHED:

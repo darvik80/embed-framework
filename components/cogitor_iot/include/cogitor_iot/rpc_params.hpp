@@ -14,7 +14,8 @@ namespace cogitor::iot {
 struct RpcRequest {
     embed::string<63> requestId;
     embed::string<63> method;
-    embed::string<1199> params;
+    /// Must hold applet config-set payloads (garland nested forms). Truncation → RPC fail.
+    embed::string<1791> params;
 };
 static_assert(embed::Message<RpcRequest>);
 
@@ -39,6 +40,12 @@ public:
     [[nodiscard]] int getInt(const char* key, int fallback = 0) const;
     [[nodiscard]] bool getBool(const char* key, bool fallback = false) const;
     [[nodiscard]] std::string getString(const char* key, const char* fallback = "") const;
+
+    /// Print nested value (object/array/string/number) as JSON text.
+    bool getJson(const char* key, std::string& out) const;
+
+    /// Whole params object as JSON (`{}` if empty/invalid).
+    [[nodiscard]] std::string dump() const;
 
 private:
     cJSON* root_ = nullptr;

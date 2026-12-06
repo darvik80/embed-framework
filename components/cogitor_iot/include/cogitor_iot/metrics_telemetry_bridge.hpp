@@ -14,8 +14,13 @@ public:
     void start() override;
     void stop() override;
 
+    /// Gate cloud publish (collection may still run in MetricsService).
+    void setPublishEnabled(bool on) { publishEnabled_ = on; }
+    [[nodiscard]] bool publishEnabled() const { return publishEnabled_; }
+
 private:
     IotService* iot_ = nullptr;
+    bool publishEnabled_ = true;
 
     embed::Slot<embed::MetricsCollected> metricsSlot_{onMetrics, this};
     static void onMetrics(const embed::MetricsCollected& msg, void* ctx);

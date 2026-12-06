@@ -1,7 +1,7 @@
 #pragma once
 
 #include "embed/embed.hpp"
-#include "embed_core/mqtt_service.hpp"
+#include "embed_mqtt/mqtt_service.hpp"
 #include "thingsboard/topics.hpp"
 #include "thingsboard/telemetry.hpp"
 #include "thingsboard/attributes.hpp"

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="280" viewBox="0 0 760 280" role="img" aria-labelledby="title desc">
+  <title id="title">Applet roles</title>
+  <desc id="desc">Core, Transport, and Normal applet roles and how they start or stop</desc>
+  <defs>
+    <style>
+      .box { stroke-width: 1.5; }
+      .t1 { font: 600 14px ui-sans-serif, system-ui, sans-serif; fill: #0f172a; }
+      .t2 { font: 400 12px ui-sans-serif, system-ui, sans-serif; fill: #334155; }
+    </style>
+  </defs>
+
+  <rect class="box" x="24" y="24" width="220" height="220" rx="12" fill="#fef3c7" stroke="#d97706"/>
+  <text class="t1" x="44" y="56">Core</text>
+  <text class="t2" x="44" y="84">iot</text>
+  <text class="t2" x="44" y="108">Always present</text>
+  <text class="t2" x="44" y="128">stop = pause gates</text>
+  <text class="t2" x="44" y="148">destroy → 409</text>
+  <text class="t2" x="44" y="180">Owns cloud feature</text>
+  <text class="t2" x="44" y="200">flags (NTP, OTA, …)</text>
+
+  <rect class="box" x="270" y="24" width="220" height="220" rx="12" fill="#dbeafe" stroke="#2563eb"/>
+  <text class="t1" x="290" y="56">Transport</text>
+  <text class="t2" x="290" y="84">mqtt · coap</text>
+  <text class="t2" x="290" y="108">Exactly one active</text>
+  <text class="t2" x="290" y="128">transport.set → NVS</text>
+  <text class="t2" x="290" y="148">then reboot</text>
+  <text class="t2" x="290" y="180">Not toggled via</text>
+  <text class="t2" x="290" y="200">plain start/stop</text>
+
+  <rect class="box" x="516" y="24" width="220" height="220" rx="12" fill="#dcfce7" stroke="#16a34a"/>
+  <text class="t1" x="536" y="56">Normal</text>
+  <text class="t2" x="536" y="84">led · garland · lua</text>
+  <text class="t2" x="536" y="104">uart · rpc</text>
+  <text class="t2" x="536" y="128">start / stop via RPC</text>
+  <text class="t2" x="536" y="148">NVS autostart list</text>
+  <text class="t2" x="536" y="168">dependsOn + refs</text>
+  <text class="t2" x="536" y="192">Own domain objects</text>
+  <text class="t2" x="536" y="212">in start(); tear down</text>
+</svg>

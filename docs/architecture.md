@@ -1,16 +1,28 @@
 # Architecture
 
+Operator-facing applets, roles, and bootstrap: **[applets.md](applets.md)**.
+
+Diagrams (SVG for architecture / interaction; Mermaid only for sequences):
+
+- [architecture-layers.svg](images/architecture-layers.svg)
+- [applet-interaction.svg](images/applet-interaction.svg)
+- [applet-roles.svg](images/applet-roles.svg)
+- [applet-lifecycle.svg](images/applet-lifecycle.svg)
+- [applet-autostart.svg](images/applet-autostart.svg)
+- [seq-boot.svg](images/seq-boot.svg) · [seq-transport-switch.svg](images/seq-transport-switch.svg)
+
 ## Layering
 
 ```
 ┌─────────────────────────────────────────┐
-│ main (product / demo wiring, Kconfig)   │
+│ main (product wiring, Kconfig)          │
 ├─────────────────────────────────────────┤
 │ cogitor_iot / alicloud_* / thingsboard  │
-│   (alicloud_oss: OssService + upload)   │
+│   (+ embed_lua / embed_applet façades)  │
 ├─────────────────────────────────────────┤
 │ embed_extra (camera, mjpeg, led strip)  │
-│ embed_core  (wifi, mqtt, metrics)       │
+│ embed_core  (wifi, metrics, settings)   │
+│ embed_mqtt / embed_coap / embed_http_*  │
 ├─────────────────────────────────────────┤
 │ embed (registry, event loop, signal)    │
 └─────────────────────────────────────────┘

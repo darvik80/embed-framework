@@ -25,7 +25,9 @@ MetricsService::~MetricsService() {
 }
 
 void MetricsService::start() {
-    ESP_LOGI(TAG, "Starting MetricsService (interval=%dms)", CONFIG_EMBED_METRICS_INTERVAL_MS);
+    intervalMs_ = CONFIG_EMBED_METRICS_INTERVAL_MS;
+    ESP_LOGI(TAG, "Starting MetricsService (interval=%lums)",
+             static_cast<unsigned long>(intervalMs_));
 
     bootTimeUs_ = esp_timer_get_time();
 
@@ -45,7 +47,7 @@ void MetricsService::start() {
         .skip_unhandled_events = true
     };
     esp_timer_create(&args, &timer_);
-    esp_timer_start_periodic(timer_, CONFIG_EMBED_METRICS_INTERVAL_MS * 1000);
+    restartTimer();
 }
 
 void MetricsService::stop() {
@@ -54,6 +56,30 @@ void MetricsService::stop() {
         esp_timer_delete(timer_);
         timer_ = nullptr;
     }
+}
+
+void MetricsService::restartTimer() {
+    if (!timer_) {
+        return;
+    }
+    esp_timer_stop(timer_);
+    if (!collectEnabled_) {
+        return;
+    }
+    const uint32_t ms = intervalMs_ < 1000 ? 1000 : intervalMs_;
+    esp_timer_start_periodic(timer_, static_cast<uint64_t>(ms) * 1000ULL);
+}
+
+void MetricsService::setIntervalMs(uint32_t intervalMs) {
+    intervalMs_ = intervalMs < 1000 ? 1000 : intervalMs;
+    restartTimer();
+    ESP_LOGI(TAG, "interval=%lums", static_cast<unsigned long>(intervalMs_));
+}
+
+void MetricsService::setCollectEnabled(bool on) {
+    collectEnabled_ = on;
+    restartTimer();
+    ESP_LOGI(TAG, "collect=%d", on ? 1 : 0);
 }
 
 bool MetricsService::registerCustomMetric(const char* name, CustomMetricCallback cb, void* ctx) {
@@ -86,16 +112,24 @@ bool MetricsService::registerCustomMetric(const char* name, CustomMetricCallback
 
 void MetricsService::timerCallback(void* arg) {
     auto* self = static_cast<MetricsService*>(arg);
+    if (!self->collectEnabled_) {
+        return;
+    }
     self->collectAndEmit();
 }
 
 void MetricsService::collectAndEmit() {
     MetricsCollected msg{};
 
-    // Timestamp
+    // Timestamp: wall clock in ms, or 0 (unknown) while the clock is not
+    // synchronized. Before NTP, gettimeofday() counts from 1970, so a raw value
+    // would be a bogus epoch (e.g. ts=40503 after 40 s uptime).
     struct timeval tv;
     gettimeofday(&tv, nullptr);
-    msg.timestamp = static_cast<int64_t>(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
+    constexpr int64_t kMinValidEpochSec = 1704067200; // 2024-01-01T00:00:00Z
+    msg.timestamp = (tv.tv_sec >= kMinValidEpochSec)
+        ? static_cast<int64_t>(tv.tv_sec) * 1000 + tv.tv_usec / 1000
+        : 0;
 
     // CPU load
 #if CONFIG_EMBED_METRICS_ENABLE_CPU
@@ -180,7 +214,6 @@ void MetricsService::collectStorageInfo(MetricsCollected& msg) {
 #if CONFIG_EMBED_METRICS_ENABLE_STORAGE
     size_t total = 0;
     size_t used = 0;
-    // Prefer live SPIFFS stats when the "storage" partition is mounted.
     if (esp_spiffs_info("storage", &total, &used) == ESP_OK) {
         msg.storageTotalBytes = total;
         msg.storageUsedBytes = used;
@@ -189,13 +222,12 @@ void MetricsService::collectStorageInfo(MetricsCollected& msg) {
 
     const esp_partition_t* partition = esp_partition_find_first(
         ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "storage");
-
     if (partition == nullptr) {
         return;
     }
 
     msg.storageTotalBytes = partition->size;
-    msg.storageUsedBytes = 0;  // partition present but FS not mounted
+    msg.storageUsedBytes = 0; // partition present but FS not mounted
 #endif
 }
 

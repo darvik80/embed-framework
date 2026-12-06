@@ -1,7 +1,6 @@
 #pragma once
 
 #include "embed/embed.hpp"
-#include "embed_core/mqtt_service.hpp"
 #include "cogitor_iot/cogitor_iot_service.hpp"
 
 #include <cstdint>
@@ -25,6 +24,10 @@ public:
     void start() override;
     void stop() override;
 
+    /// When false, no NTP request on connect / resync timer.
+    void setEnabled(bool on);
+    [[nodiscard]] bool enabled() const { return enabled_; }
+
     /// True after first successful sync.
     [[nodiscard]] bool synced() const { return synced_; }
 
@@ -40,11 +43,12 @@ private:
     std::string pendingRequestId_;
     int64_t offsetMs_ = 0;
     bool synced_ = false;
+    bool enabled_ = true;
 
-    embed::Slot<embed::MqttConnected> connectedSlot_{onConnected, this};
+    embed::Slot<IotConnected> connectedSlot_{onConnected, this};
     embed::Slot<NtpResponse> ntpResponseSlot_{onNtpResponse, this};
 
-    static void onConnected(const embed::MqttConnected& msg, void* ctx);
+    static void onConnected(const IotConnected& msg, void* ctx);
     static void onNtpResponse(const NtpResponse& msg, void* ctx);
     static void resyncCallback(void* arg);
 
