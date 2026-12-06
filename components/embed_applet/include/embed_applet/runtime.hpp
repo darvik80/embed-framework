@@ -102,7 +102,10 @@ private:
     const Factory* findFactory(std::string_view name) const;
     int findSlotIndex(std::string_view name) const;
     void persistAutostart() const;
-    void loadAutostart();
+    /// Apply NVS autostart for Normal applets. Returns false if key missing (first boot).
+    bool loadAutostart();
+    /// Start Normal applets (two passes for dependsOn). If `filter` non-null, only names in set.
+    void startNormals(const bool* wantBySlot);
     static void transportSwitchTask(void* arg);
 };
 
