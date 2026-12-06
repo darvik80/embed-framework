@@ -5,7 +5,9 @@
 #include "cogitor_iot/applet_rpc.hpp"
 #include "cogitor_iot/cogitor_iot_service.hpp"
 #include "cogitor_iot/rpc_params.hpp"
+#include "embed_core/nvs_store.hpp"
 
+#include "cJSON.h"
 #include "esp_log.h"
 #include "sdkconfig.h"
 
@@ -22,6 +24,8 @@ extern "C" {
 namespace embed {
 
 static constexpr char TAG[] = "LuaApplet";
+static constexpr char kNvsNs[] = "applets";
+static constexpr char kNvsKey[] = "lua_cfg";
 
 #if defined(CONFIG_EMBED_LUA_MEM_KB)
 static constexpr size_t kDefaultMem = CONFIG_EMBED_LUA_MEM_KB * 1024;
@@ -183,12 +187,57 @@ void LuaApplet::runTask()
     vTaskDelete(nullptr);
 }
 
+void LuaApplet::loadConfig()
+{
+    memLimit_ = static_cast<uint32_t>(kDefaultMem);
+    embed::NvsStore nvs;
+    char buf[64]{};
+    if (nvs.open(kNvsNs, NVS_READONLY) != ESP_OK) {
+        return;
+    }
+    if (!nvs.getString(kNvsKey, buf, sizeof(buf)) || !buf[0]) {
+        nvs.close();
+        return;
+    }
+    nvs.close();
+    cJSON* root = cJSON_Parse(buf);
+    if (!root) {
+        return;
+    }
+    if (const cJSON* kb = cJSON_GetObjectItem(root, "memLimitKb"); cJSON_IsNumber(kb)) {
+        const int v = kb->valueint;
+        if (v >= 16 && v <= 256) {
+            memLimit_ = static_cast<uint32_t>(v) * 1024;
+        }
+    }
+    cJSON_Delete(root);
+}
+
+esp_err_t LuaApplet::saveConfig() const
+{
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "{\"memLimitKb\":%lu}",
+                  static_cast<unsigned long>(memLimit_ / 1024));
+    embed::NvsStore nvs;
+    esp_err_t err = nvs.open(kNvsNs, NVS_READWRITE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs.setString(kNvsKey, buf);
+    if (err == ESP_OK) {
+        err = nvs.commit();
+    }
+    nvs.close();
+    return err;
+}
+
 esp_err_t LuaApplet::start()
 {
     if (state_ == applet::State::Running) {
         return ESP_OK;
     }
     fail_[0] = '\0';
+    loadConfig();
     if (openVm() != ESP_OK) {
         state_ = applet::State::Failed;
         return ESP_FAIL;
@@ -233,6 +282,7 @@ std::string LuaApplet::manifestJson() const
 {
     return "{\"kind\":\"builtin\",\"title\":\"Lua script\",\"abi\":2,\"lang\":\"lua\","
            "\"description\":\"One user script at /storage/apps/lua/main.lua\","
+           "\"softDepends\":[\"led\",\"iot\"],"
            "\"ui\":{\"layout\":\"stack\",\"panels\":["
            "{\"id\":\"src\",\"type\":\"editor\",\"title\":\"main.lua\","
            "\"bind\":{\"lang\":\"lua\",\"get\":\"source-get\",\"put\":\"source-set\"}}]},"
@@ -251,20 +301,28 @@ std::string LuaApplet::configJson() const
 
 esp_err_t LuaApplet::setConfig(std::string_view json)
 {
-    const char* p = std::strstr(json.data(), "memLimitKb");
-    if (!p) {
-        return ESP_OK;
-    }
-    p = std::strchr(p, ':');
-    if (!p) {
+    if (json.empty()) {
         return ESP_ERR_INVALID_ARG;
     }
-    const int kb = std::atoi(p + 1);
-    if (kb < 16 || kb > 256) {
+    cJSON* root = cJSON_ParseWithLength(json.data(), json.size());
+    if (!root || !cJSON_IsObject(root)) {
+        if (root) {
+            cJSON_Delete(root);
+        }
         return ESP_ERR_INVALID_ARG;
     }
-    memLimit_ = static_cast<uint32_t>(kb) * 1024;
-    return ESP_OK;
+    const cJSON* kb = cJSON_GetObjectItem(root, "memLimitKb");
+    if (!cJSON_IsNumber(kb)) {
+        cJSON_Delete(root);
+        return ESP_ERR_INVALID_ARG;
+    }
+    const int v = kb->valueint;
+    cJSON_Delete(root);
+    if (v < 16 || v > 256) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memLimit_ = static_cast<uint32_t>(v) * 1024;
+    return saveConfig();
 }
 
 namespace {

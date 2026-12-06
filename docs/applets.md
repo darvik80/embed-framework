@@ -64,16 +64,18 @@ Supporting packages: `embed_core` (Wi‑Fi, metrics, device settings), `embed_mq
 
 Compile-time gates live under menuconfig **Embed Applets** / **Cogitor IoT**. Disabled modules do not register factories and must not appear in `reported.features` / `apps`.
 
-| Name | Role | Component | Responsibility |
-|------|------|-----------|----------------|
-| `iot` | Core | `cogitor_iot` | Gates NTP, logs, metrics, OTA, desired attrs; always on |
-| `mqtt` | Transport | `embed_mqtt` + transport glue | MQTT session; mutually exclusive with `coap` |
-| `coap` | Transport | `embed_coap` | CoAP/DTLS-PSK session |
-| `led` | Normal | `embed_extra` | Owns WS2812 strips; registers `led_*` RPC while running |
-| `garland` | Normal | `embed_extra` | On-device effects; `dependsOn: led` |
-| `lua` | Normal | `embed_lua` | One user script + sandbox bindings |
-| `uart` | Normal | `embed_applet` | UART console (`!` lines) |
-| `rpc` | Normal | `embed_applet` | Same console over Cogitor `cmd` + `install-*` / `source-*` |
+| Name | Role | Hard `dependsOn` | Soft `softDepends` | Responsibility |
+|------|------|------------------|--------------------|----------------|
+| `iot` | Core | — | `mqtt`, `coap` | Gates NTP/logs/metrics/OTA/attrs; always on |
+| `mqtt` | Transport | — | — | MQTT session; XOR with `coap` |
+| `coap` | Transport | — | — | CoAP/DTLS-PSK session |
+| `led` | Normal | — | — | Owns WS2812 strips + `led_*` RPC |
+| `garland` | Normal | `led` | — | On-device effects |
+| `lua` | Normal | — | `led`, `iot` | One script + sandbox bindings |
+| `uart` | Normal | — | — | UART console (`!` lines) |
+| `rpc` | Normal | — | — | Console over `cmd` + `install-*` / `source-*` |
+
+`list` / `info` expose `dependsOn` and `softDepends` at the **top level** for the platform UI. Hard deps are enforced by `Runtime::start`; soft deps are informational only.
 
 ### `iot` (Core)
 
@@ -139,6 +141,8 @@ sequenceDiagram
 ```
 
 LED and similar HW applets must register **after** `startAll()` so services have completed hardware init.
+
+`bootstrap` always starts **Core** (`iot`) and the active **Transport**. **Normal** applets follow NVS `autostart` (comma names). Missing key = first boot → start all Normal and persist. `stop` / `start` rewrite that list.
 
 ## Reporting
 

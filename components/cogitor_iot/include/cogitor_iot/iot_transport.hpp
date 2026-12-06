@@ -84,7 +84,7 @@ static_assert(embed::Message<TransportDisconnected>);
 /// Downlink message from the platform, already mapped to a channel.
 struct TransportMessage {
     Channel channel = Channel::RpcRequest;
-    embed::string<1400> payload;
+    embed::string<1920> payload;
 };
 static_assert(embed::Message<TransportMessage>);
 

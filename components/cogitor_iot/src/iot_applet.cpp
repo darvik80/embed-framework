@@ -126,7 +126,7 @@ void IotApplet::loadConfig()
 #endif
 
     embed::NvsStore nvs;
-    char buf[256]{};
+    char buf[384]{};
     if (nvs.open(kNvsNs, NVS_READONLY) != ESP_OK) {
         return;
     }
@@ -384,8 +384,9 @@ std::string IotApplet::manifestJson() const
 
     char out[1280];
     std::snprintf(out, sizeof(out),
-                  "{\"kind\":\"builtin\",\"title\":\"Cogitor IoT Client\",\"abi\":1,"
-                  "\"description\":\"Cloud features gated by compile-time + config\","
+                  "{\"kind\":\"builtin\",\"title\":\"Cogitor IoT Client\",\"abi\":2,"
+                  "\"description\":\"Cloud features gated by compile-time + config; uses active transport\","
+                  "\"softDepends\":[\"mqtt\",\"coap\"],"
                   "\"properties\":%s}",
                   props);
     return out;

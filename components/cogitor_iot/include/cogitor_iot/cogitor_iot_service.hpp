@@ -33,7 +33,7 @@ struct NtpResponse {
 static_assert(embed::Message<NtpResponse>);
 
 struct OtaUpdate {
-    embed::string<1400> payload;
+    embed::string<1920> payload;
 };
 static_assert(embed::Message<OtaUpdate>);
 

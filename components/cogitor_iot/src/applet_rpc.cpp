@@ -84,6 +84,15 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
         cJSON_AddNumberToObject(data, "ram", static_cast<double>(a->ramBytes()));
         cJSON_AddNumberToObject(data, "refs", a->refs());
         cJSON_AddStringToObject(data, "version", a->version());
+        if (const char* dep = a->dependsOn(); dep && dep[0]) {
+            cJSON_AddStringToObject(data, "dependsOn", dep);
+        }
+        if (const char* const* soft = a->softDepends(); soft) {
+            cJSON* softArr = cJSON_AddArrayToObject(data, "softDepends");
+            for (const char* const* p = soft; *p; ++p) {
+                cJSON_AddItemToArray(softArr, cJSON_CreateString(*p));
+            }
+        }
         cJSON* man = cJSON_Parse(a->manifestJson().c_str());
         if (man) {
             cJSON_AddItemToObject(data, "manifest", man);

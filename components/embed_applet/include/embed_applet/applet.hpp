@@ -66,9 +66,15 @@ public:
     [[nodiscard]] virtual uint8_t refs() const { return refs_; }
     [[nodiscard]] virtual const char* version() const = 0;
 
-    /// Soft dependency: must be Running before this applet can start.
-    /// Runtime bumps `dependsOn()->refs` while this applet is Running.
+    /// Hard dependency: must be Running before this applet can start.
+    /// Runtime bumps that applet's `refs` while this one is Running.
+    /// Exposed in `list` / `info` as `dependsOn` (string or omitted).
     [[nodiscard]] virtual const char* dependsOn() const { return nullptr; }
+
+    /// Soft / informational deps (null-terminated name list, or nullptr).
+    /// Not enforced by Runtime::start — UI + docs only (e.g. lua→led/iot, iot→mqtt/coap).
+    /// Exposed in `list` / `info` as `softDepends` array when non-null.
+    [[nodiscard]] virtual const char* const* softDepends() const { return nullptr; }
 
     virtual esp_err_t start() = 0;
     virtual esp_err_t stop() = 0;

@@ -23,6 +23,13 @@ public:
     size_t ramBytes() const override { return state_ == embed::applet::State::Running ? 3072 : 0; }
     const char* version() const override { return "1.0.0"; }
 
+    /// Needs an active transport; not a hard dependsOn (mqtt XOR coap).
+    const char* const* softDepends() const override
+    {
+        static constexpr const char* kDeps[] = {"mqtt", "coap", nullptr};
+        return kDeps;
+    }
+
     esp_err_t start() override;
     esp_err_t stop() override;
 

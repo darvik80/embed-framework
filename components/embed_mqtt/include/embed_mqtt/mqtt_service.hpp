@@ -44,7 +44,7 @@ static_assert(embed::Message<MqttDisconnected>);
 /// Longer broker payloads are truncated; see MqttService logs.
 struct MqttMessageReceived {
     embed::string<127> topic;
-    embed::string<1400> payload;
+    embed::string<1920> payload;
 };
 static_assert(embed::Message<MqttMessageReceived>);
 

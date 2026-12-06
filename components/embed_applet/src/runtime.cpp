@@ -222,7 +222,8 @@ OpResult Runtime::start(std::string_view name)
             if (err != ESP_OK) {
                 return {409, a->failReason()[0] ? a->failReason() : "out of memory", {}};
             }
-            persistAutostart();
+            // Transport not in Normal autostart list — do not persist here
+            // (would wipe NVS before loadAutostart during bootstrap).
             notifyChanged();
             return {0, "ok", {}};
         }
@@ -245,7 +246,11 @@ OpResult Runtime::start(std::string_view name)
     if (dep) {
         dep->addRef();
     }
-    persistAutostart();
+    // Core always-on: persist only Normal start/stop, else bootstrap start(iot)
+    // writes empty autostart before loadAutostart runs.
+    if (a->role() == Role::Normal) {
+        persistAutostart();
+    }
     notifyChanged();
     return {0, "ok", {}};
 }
@@ -354,10 +359,11 @@ void Runtime::persistAutostart() const
     if (nvs.open(kNvsNs) != ESP_OK) {
         return;
     }
+    // Persist Normal applets only — Core always starts; Transport via transport NVS.
     std::string list;
     for (size_t i = 0; i < slotCount_; ++i) {
         auto* a = slots_[i].applet.get();
-        if (!a || a->role() == Role::Transport) {
+        if (!a || a->role() != Role::Normal) {
             continue;
         }
         if (a->state() == State::Running) {
@@ -367,24 +373,55 @@ void Runtime::persistAutostart() const
             list += a->name();
         }
     }
-    nvs.setString(kNvsAutostart, list.c_str());
-    nvs.commit();
+    esp_err_t err = nvs.setString(kNvsAutostart, list.c_str());
+    if (err == ESP_OK) {
+        err = nvs.commit();
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "persist autostart failed: %s", esp_err_to_name(err));
+    } else {
+        ESP_LOGI(TAG, "autostart=%s", list.empty() ? "(none)" : list.c_str());
+    }
     nvs.close();
 }
 
-void Runtime::loadAutostart()
+void Runtime::startNormals(const bool* wantBySlot)
+{
+    for (size_t pass = 0; pass < 2; ++pass) {
+        for (size_t i = 0; i < slotCount_; ++i) {
+            if (wantBySlot && !wantBySlot[i]) {
+                continue;
+            }
+            Applet* a = slots_[i].applet.get();
+            if (!a || a->role() != Role::Normal) {
+                continue;
+            }
+            const bool hasDep = a->dependsOn() && a->dependsOn()[0];
+            if (pass == 0 && hasDep) {
+                continue;
+            }
+            if (pass == 1 && !hasDep) {
+                continue;
+            }
+            (void)start(a->name());
+        }
+    }
+}
+
+bool Runtime::loadAutostart()
 {
     embed::NvsStore nvs;
     char buf[256]{};
     if (nvs.open(kNvsNs, NVS_READONLY) != ESP_OK) {
-        return;
+        return false;
     }
     if (!nvs.getString(kNvsAutostart, buf, sizeof(buf))) {
         nvs.close();
-        return;
+        return false;
     }
     nvs.close();
 
+    bool want[kMaxInstances]{};
     char* save = nullptr;
     for (char* tok = strtok_r(buf, ",", &save); tok; tok = strtok_r(nullptr, ",", &save)) {
         if (!isValidName(tok)) {
@@ -393,8 +430,14 @@ void Runtime::loadAutostart()
         if (!find(tok) && findFactory(tok)) {
             (void)create(tok);
         }
-        (void)start(tok);
+        const int idx = findSlotIndex(tok);
+        if (idx >= 0) {
+            want[static_cast<size_t>(idx)] = true;
+        }
     }
+    ESP_LOGI(TAG, "autostart load: %s", buf[0] ? buf : "(empty)");
+    startNormals(want);
+    return true;
 }
 
 void Runtime::bootstrap(const char* compiledTransport)
@@ -431,7 +474,7 @@ void Runtime::bootstrap(const char* compiledTransport)
         }
     }
 
-    // Auto-create non-transport builtins; start deps first (dependsOn).
+    // Instances always exist; lifecycle for Normal comes from NVS autostart.
     for (size_t i = 0; i < factoryCount_; ++i) {
         auto* f = factories_[i].get();
         if (!f || f->role() == Role::Transport) {
@@ -441,28 +484,21 @@ void Runtime::bootstrap(const char* compiledTransport)
             (void)create(f->name());
         }
     }
-    for (size_t pass = 0; pass < 2; ++pass) {
-        for (size_t i = 0; i < factoryCount_; ++i) {
-            auto* f = factories_[i].get();
-            if (!f || f->role() == Role::Transport) {
-                continue;
-            }
-            Applet* a = find(f->name());
-            if (!a) {
-                continue;
-            }
-            const bool hasDep = a->dependsOn() && a->dependsOn()[0];
-            if (pass == 0 && hasDep) {
-                continue;
-            }
-            if (pass == 1 && !hasDep) {
-                continue;
-            }
-            (void)start(f->name());
+
+    // Core (iot) always on.
+    for (size_t i = 0; i < slotCount_; ++i) {
+        Applet* a = slots_[i].applet.get();
+        if (a && a->role() == Role::Core) {
+            (void)start(a->name());
         }
     }
 
-    loadAutostart();
+    if (!loadAutostart()) {
+        // First boot: enable all Normal applets, then remember the set.
+        ESP_LOGI(TAG, "no autostart key — default start all Normal");
+        startNormals(nullptr);
+        persistAutostart();
+    }
     notifyChanged();
 }
 
@@ -484,6 +520,15 @@ std::string Runtime::listJson() const
         cJSON_AddNumberToObject(item, "ram", static_cast<double>(a->ramBytes()));
         cJSON_AddNumberToObject(item, "refs", a->refs());
         cJSON_AddStringToObject(item, "version", a->version());
+        if (const char* dep = a->dependsOn(); dep && dep[0]) {
+            cJSON_AddStringToObject(item, "dependsOn", dep);
+        }
+        if (const char* const* soft = a->softDepends(); soft) {
+            cJSON* softArr = cJSON_AddArrayToObject(item, "softDepends");
+            for (const char* const* p = soft; *p; ++p) {
+                cJSON_AddItemToArray(softArr, cJSON_CreateString(*p));
+            }
+        }
         cJSON_AddItemToArray(arr, item);
     }
 

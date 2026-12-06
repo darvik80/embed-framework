@@ -44,7 +44,7 @@ static_assert(embed::Message<StateChanged>);
 struct Notification {
     embed::string<64> path;
     uint8_t code = 0;               ///< CoAP code: class << 5 | detail
-    embed::string<1400> payload;
+    embed::string<1920> payload;
 };
 static_assert(embed::Message<Notification>);
 

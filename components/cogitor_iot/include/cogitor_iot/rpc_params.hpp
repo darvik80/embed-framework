@@ -14,7 +14,8 @@ namespace cogitor::iot {
 struct RpcRequest {
     embed::string<63> requestId;
     embed::string<63> method;
-    embed::string<1199> params;
+    /// Must hold applet config-set payloads (garland nested forms). Truncation → RPC fail.
+    embed::string<1791> params;
 };
 static_assert(embed::Message<RpcRequest>);
 

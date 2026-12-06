@@ -54,16 +54,27 @@
 
 | Имя | Role | Kind | Назначение |
 |---|---|---|---|
-| `iot` | core | builtin | Cloud features NTP/logs/metrics/OTA — compile-time + `config-get`/`config-set` |
+| `iot` | core | builtin | Cloud features NTP/logs/metrics/OTA — compile-time + `config-get`/`config-set`; softDepends=`mqtt`,`coap` |
 | `led` | normal | builtin | WS2812: владеет `LedStripService` + RPC `led_attach`/`set_led`/… |
-| `garland` | normal | builtin | Эффекты гирлянды (dependsOn=`led`); конфиг как plugin `led-garland` |
-| `lua` | normal | builtin | Один пользовательский Lua-скрипт (`main.lua`); editor + `source-*` |
+| `garland` | normal | builtin | Эффекты гирлянды (**dependsOn**=`led`); конфиг как plugin `led-garland` |
+| `lua` | normal | builtin | Один скрипт (`main.lua`); softDepends=`led`,`iot`; editor + `source-*` |
 | `mqtt` | transport | builtin | IoT-транспорт MQTT |
 | `coap` | transport | builtin | IoT-транспорт CoAP |
 | `uart` | normal | builtin | Консоль UART |
 | `rpc` | normal | builtin | Консоль через RPC `cmd` / `install-*` |
 
 Отдельных апплетов `ota` / `metrics` / `ntp` / `logs` нет — всё внутри `iot`. Состав образа задаёт menuconfig. `lua` появляется в `list` / `reported.apps` только если собран (`features` содержит `"lua"`).
+
+#### Зависимости (`dependsOn` / `softDepends`)
+
+| Поле | Смысл | Runtime |
+|------|--------|---------|
+| `dependsOn` | string, один hard-dep | `start` сначала поднимает dep и бампит `refs`; `stop` dep при `refs>0` → `409` |
+| `softDepends` | string[], подсказка UI | **не** enforce при `start`; отсутствие сервиса = ошибка вызова / degraded |
+
+- `iot` **не** имеет hard `dependsOn` на transport: активен ровно один из `mqtt`/`coap` (`transport.set`). В `softDepends` оба имени — для UI.
+- `lua` не блокирует старт без `led`/`iot`; bindings падают в Lua error, если сервис отсутствует.
+- Поля отдаются в **`list` и `info` (top-level)**; дублируются в `manifest` при наличии.
 
 ### 2.4. Жизненный цикл
 
@@ -78,7 +89,7 @@
 
 Устройство **должно** отдавать `running`/`stopped` в `list`, `status`, `info` и `reported.apps`. Платформа ещё принимает `enabled`/`disabled` как aliases (`enabled`→`running`, `disabled`→`stopped`), но новый код прошивки их не шлёт.
 
-`start` / `stop` / `restart` = lifecycle. Для builtin `create`/`destroy` → `400 builtin always present`. Автозапуск Normal в NVS. Desired `apps` не применяется.
+`start` / `stop` / `restart` = lifecycle. Для builtin `create`/`destroy` → `400 builtin always present`. Автозапуск: Core всегда; Normal только из NVS `autostart` (первый boot — все Normal + persist). Desired `apps` не применяется.
 
 Транспорты самоисключающие: активен только `mqtt` или `coap` (`transport.set` + reboot).
 
@@ -231,8 +242,10 @@ Downlink использует Observe (RFC 7641). Устройство подп�
   "applets": [
     { "name": "coap", "kind": "builtin", "role": "transport", "state": "running", "ram": 16384, "refs": 0, "version": "1.0.0" },
     { "name": "mqtt", "kind": "builtin", "role": "transport", "state": "stopped", "ram": 0, "refs": 0, "version": "1.0.0" },
-    { "name": "led", "kind": "builtin", "role": "normal", "state": "running", "ram": 1024, "refs": 0, "version": "1.0.0" },
-    { "name": "iot", "kind": "builtin", "role": "core", "state": "running", "ram": 3072, "refs": 0, "version": "1.0.0" }
+    { "name": "led", "kind": "builtin", "role": "normal", "state": "running", "ram": 1024, "refs": 1, "version": "1.0.0" },
+    { "name": "garland", "kind": "builtin", "role": "normal", "state": "running", "ram": 4096, "refs": 0, "version": "1.0.1", "dependsOn": "led" },
+    { "name": "iot", "kind": "builtin", "role": "core", "state": "running", "ram": 3072, "refs": 0, "version": "1.0.0", "softDepends": ["mqtt", "coap"] },
+    { "name": "lua", "kind": "builtin", "role": "normal", "state": "running", "ram": 16384, "refs": 0, "version": "1.0.0", "softDepends": ["led", "iot"] }
   ]
 }
 ```
@@ -244,8 +257,12 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 | `role` | string | `normal`, `transport`, `core` |
 | `state` | enum | `running`, `stopped`, `failed` (`enabled`/`disabled` — deprecated aliases) |
 | `ram` | number | Оценка памяти; `0` если `stopped` |
-| `refs` | number | Число зависимых апплетов |
+| `refs` | number | Число **hard**-зависимых апплетов, держащих этот как dep |
 | `version` | string | Версия |
+| `dependsOn` | string? | Hard-dep (опускается, если нет) |
+| `softDepends` | string[]? | Подсказка UI (опускается, если нет) |
+
+UI **должен** показывать `dependsOn` / `softDepends` в List и Details (например chip «needs led»).
 
 ### 5.2. `status`
 
@@ -274,42 +291,28 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 
 ```json
 {
-  "name": "rpc",
+  "name": "garland",
   "kind": "builtin",
   "role": "normal",
   "state": "running",
-  "ram": 2048,
+  "ram": 4096,
   "refs": 0,
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "dependsOn": "led",
   "manifest": {
     "kind": "builtin",
     "abi": 2,
-    "title": "RPC console",
-    "exports": ["cmd"],
-    "ui": {
-      "layout": "split-v",
-      "panels": [
-        {
-          "id": "term",
-          "type": "console",
-          "title": "Terminal",
-          "bind": { "invoke": { "method": "cmd", "in": "line", "out": "text" } }
-        },
-        {
-          "id": "hist",
-          "type": "history",
-          "title": "Session",
-          "bind": { "follow": "term" }
-        }
-      ]
-    }
-  }
+    "title": "LED garland",
+    "dependsOn": "led",
+    "properties": []
+  },
+  "config": {}
 }
 ```
 
-При поддержке конфигурации ответ содержит `config`. Неизвестный `name` → `404 not installed`.
+Top-level `dependsOn` / `softDepends` совпадают с методами апплета (и обычно с полями `manifest`). При поддержке конфигурации ответ содержит `config`. Неизвестный `name` → `404 not installed`.
 
-Полный контракт `manifest.ui` — §5.8. Console — общая подвкладка через RPC `cmd`. Details: identity + `properties` + при наличии panel `editor` — редактор скрипта (`source-*`, §5.10).
+Полный контракт `manifest.ui` — §5.8. Console — общая подвкладка через RPC `cmd`. Details: identity + deps + `properties` + при наличии panel `editor` — редактор скрипта (`source-*`, §5.10).
 
 ### 5.4. `create` и `destroy`
 
@@ -835,8 +838,9 @@ SPIFFS нельзя монтировать на flash-encrypted partition в и�
 |---|---|
 | любой ряд | Details |
 | transport (`name` ∈ `transport.available` / active) | без Start/Stop — только Switch transport сверху |
-| `state=missing` + `kind=builtin` | Create (если прошивка ответит не `400`) |
-| `stopped`, не `iot` | Update (модалка `install-*`) + Start; Destroy при `kind=builtin` |
+| `state=missing` + `kind=external` | Create (когда external появятся) |
+| `stopped`, `kind=external`, не `iot` | Update (модалка `install-*`) + Start + Remove |
+| `stopped`, `kind=builtin`, не `iot` | только Start (`create`/`destroy`/`update` запрещены — builtin всегда в образе) |
 | `running`, не transport/core-guard | Stop + Restart |
 | `name=iot` или active transport / `refs>0` | Stop/Restart disabled с reason |
 
@@ -857,7 +861,7 @@ UI **не** показывает: установку по URL, поля подп
   * `boolean`→checkbox, `enum`→select, `object`/`array`/`time`/`timezone` — вложенный UI;
   * неизвестный `type` **скрывается** (запрещено `String(object)` → `[object Object]`);
   * сохранение через `applet/config-set` (лимит JSON 2048 байт); `timezone: ""` = platform/local;
-* Remove / Destroy по `kind` и состоянию;
+* Remove только для `kind=external` (и не `running`); для `builtin` кнопки Destroy/Remove нет;
 * `manifest.ui` (§5.8) — опциональный контракт на будущее; не блокирует Details, если `ui` нет или type неизвестен.
 
 ### 10.3. Console

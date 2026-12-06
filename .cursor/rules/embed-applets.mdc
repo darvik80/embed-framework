@@ -23,8 +23,10 @@ Applets are the **operator lifecycle/config façade** (platform UI + `applet` RP
 | `Transport` | only via `transport.set` (+ reboot); mutual exclusion |
 | `Core` (`iot`) | always on; stop only pauses gated features |
 
-- Soft dep: override `dependsOn()` → `"led"`. Runtime starts dep first and bumps `refs`.
+- Hard dep: override `dependsOn()` → `"led"`. Runtime starts dep first and bumps `refs`. Shown in `list`/`info`.
+- Soft dep (UI only): override `softDepends()` → `{"led","iot",nullptr}`. Not enforced on start; mirror in `manifest.softDepends`.
 - `stop` with `refs > 0` → `409`. Do not stop a provider while dependents run.
+- Do **not** hard-`dependsOn` a transport from `iot` — use `softDepends: mqtt,coap` (XOR via `transport.set`).
 
 ## Manifest & config
 

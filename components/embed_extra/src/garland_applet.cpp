@@ -92,7 +92,7 @@ void GarlandApplet::loadConfig()
 {
     loadDefaults();
     embed::NvsStore nvs;
-    char buf[768]{};
+    char buf[1536]{};
     if (nvs.open(kNvsNs, NVS_READONLY) != ESP_OK) {
         return;
     }

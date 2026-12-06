@@ -1,8 +1,10 @@
 #include "cogitor_iot/rpc_params.hpp"
 
 #include "cJSON.h"
+#include "esp_log.h"
 
 #include <cstdlib>
+#include <cstring>
 #include <utility>
 
 namespace cogitor::iot {
@@ -169,6 +171,15 @@ bool parseRpcRequest(std::string_view payload, RpcRequest& out)
     if (params) {
         char* printed = cJSON_PrintUnformatted(params);
         if (printed) {
+            const size_t n = std::strlen(printed);
+            if (n > decltype(out.params)::capacity()) {
+                ESP_LOGE("RpcParams", "params truncated (%u > %u) — drop RPC",
+                         static_cast<unsigned>(n),
+                         static_cast<unsigned>(decltype(out.params)::capacity()));
+                free(printed);
+                cJSON_Delete(root);
+                return false;
+            }
             out.params = printed;
             free(printed);
         }
