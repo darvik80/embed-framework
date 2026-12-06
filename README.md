@@ -88,6 +88,11 @@ Exactly one of `mqtt` / `coap` runs. RPC `applet` `transport.set` replies `sched
 | `otaEnabled` | bool | true | `IOT_OTA` | Accept platform OTA |
 | `attrsEnabled` | bool | true | `IOT_ATTRS` | Desired attribute request + updates (reported always) |
 
+### LED ownership + garland
+
+- **`led`** applet owns strips: start registers `led_attach` / `set_led` / …; stop `detachAll` + unregisters RPC. Dependents hold `refs`.
+- **`garland`** (`dependsOn: led`) runs effects on-device (config aligned with platform plugin `led-garland`: strips, mode, effect, interval_ms, quiet/active, …). Platform drives via `applet` `config-set` / enable — not per-frame RPC.
+
 `iot` is always-on (`Role::Core`) — `applet` `stop`/`destroy` return `409 always on`. Platform UI must build the form from `manifest.properties`, not a hardcoded key list. No separate `ota` / `metrics` / `ntp` / `logs` applet.
 
 ![iot config-set applies NTP, log, and metrics gates](docs/images/seq-iot-config.png)
@@ -130,9 +135,9 @@ On connect the device publishes reported attrs used by the UI:
 
 ### Runtime / messages
 
-1. `EventLoop::init()` → NVS → create services → `startAll()`
-2. Mount SPIFFS, register factories, `Runtime::bootstrap(transportPref)`
-3. Work on `embed_evt` + FreeRTOS tasks; `app_main` idle
+1. `EventLoop::init()` → NVS → create services → **`startAll()`**
+2. Mount SPIFFS, register factories, `Runtime::bootstrap(transportPref)` (applets after services — LED attach needs `LedStripService` started)
+3. `registerAppletRpc` + `registerDeviceRpc`; work on `embed_evt` + FreeRTOS tasks; `app_main` idle
 
 `Signal` payloads: trivially copyable, standard layout, `sizeof ≤ EMBED_MAX_EVENT_DATA_SIZE` (default **1600**). Prefer POD / `embed::string<N>`; bulk data → dedicated queue, not multi-subscriber Signals.
 

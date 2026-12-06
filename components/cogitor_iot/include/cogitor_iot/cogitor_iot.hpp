@@ -35,4 +35,5 @@
 #include "cogitor_iot/log_service.hpp"
 #endif
 #include "cogitor_iot/applet_rpc.hpp"
+#include "cogitor_iot/device_rpc.hpp"
 #include "cogitor_iot/iot_applet.hpp"

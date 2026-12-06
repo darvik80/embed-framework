@@ -24,21 +24,15 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
-#include "esp_task_wdt.h"
-#include "hal/gpio_types.h"
-#include "driver/gpio.h"
 #include "driver/uart.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
-#include "cJSON.h"
 
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <optional>
-#include <string>
 
 namespace {
 
@@ -110,302 +104,50 @@ bool tryPortalUartRestore(uint32_t waitMs)
     return false;
 }
 
+/// NVS applets/transport, else Kconfig default among transports compiled in.
+void resolveTransportPref(char* out, size_t outLen, const cogitor::iot::CogitorCredentials& creds)
+{
+#if EMBED_APPLET_HAS_COAP && (defined(CONFIG_EMBED_COGITOR_IOT_BOOT_COAP) || \
+                              defined(CONFIG_EMBED_COGITOR_IOT_TRANSPORT_COAP))
+    std::snprintf(out, outLen, "coap");
+#elif EMBED_APPLET_HAS_MQTT
+    std::snprintf(out, outLen, "mqtt");
+#else
+    std::snprintf(out, outLen, "coap");
+#endif
+    {
+        embed::NvsStore nvs;
+        char pref[8]{};
+        if (nvs.open("applets", NVS_READONLY) == ESP_OK &&
+            nvs.getString("transport", pref, sizeof(pref))) {
+#if EMBED_APPLET_HAS_MQTT
+            if (std::strcmp(pref, "mqtt") == 0) {
+                std::snprintf(out, outLen, "mqtt");
+            }
+#endif
+#if EMBED_APPLET_HAS_COAP
+            if (std::strcmp(pref, "coap") == 0) {
+                std::snprintf(out, outLen, "coap");
+            }
+#endif
+        }
+        nvs.close();
+    }
+#if EMBED_APPLET_HAS_COAP && EMBED_APPLET_HAS_MQTT
+    if (std::strcmp(out, "coap") == 0 && !creds.hasDtlsPsk()) {
+        ESP_LOGW(TAG, "NVS/Kconfig want coap but no DTLS-PSK — falling back to mqtt");
+        std::snprintf(out, outLen, "mqtt");
+    }
+#elif EMBED_APPLET_HAS_COAP
+    if (!creds.hasDtlsPsk()) {
+        ESP_LOGE(TAG, "CoAP-only build but no DTLS-PSK in credentials");
+    }
+#else
+    (void)creds;
+#endif
+}
+
 } // namespace
-
-// ── Messages ────────────────────────────────────────────────────────────
-
-struct LedStateChanged {
-    int gpio;
-    bool on;
-};
-static_assert(embed::Message<LedStateChanged>);
-
-struct ButtonPressed {
-    int gpio;
-    bool level;
-};
-static_assert(embed::Message<ButtonPressed>);
-
-// ── BlinkService ────────────────────────────────────────────────────────
-
-class BlinkService : public embed::Service {
-public:
-    const char* serviceName() const override { return "BlinkService"; }
-
-    embed::Signal<LedStateChanged> onLedChanged;
-
-    explicit BlinkService(int gpio = GPIO_NUM_2)
-        : led_gpio_(gpio), led_on_(false)
-    {
-        gpio_reset_pin(static_cast<gpio_num_t>(led_gpio_));
-        gpio_set_direction(static_cast<gpio_num_t>(led_gpio_), GPIO_MODE_OUTPUT);
-    }
-
-    void start() override {
-        const esp_timer_create_args_t args = {
-            .callback = timerCallback,
-            .arg = this,
-            .dispatch_method = ESP_TIMER_TASK,
-            .name = "blink_timer",
-            .skip_unhandled_events = true
-        };
-        esp_timer_create(&args, &timer_);
-        esp_timer_start_periodic(timer_, 500'000); // 500ms
-    }
-
-    void stop() override {
-        if (timer_) {
-            esp_timer_stop(timer_);
-            esp_timer_delete(timer_);
-            timer_ = nullptr;
-        }
-    }
-
-    void toggle() {
-        led_on_ = !led_on_;
-        gpio_set_level(static_cast<gpio_num_t>(led_gpio_), led_on_ ? 1 : 0);
-        onLedChanged.emit({led_gpio_, led_on_});
-    }
-
-private:
-    static void timerCallback(void* arg) {
-        auto* self = static_cast<BlinkService*>(arg);
-        self->toggle();
-    }
-
-    int led_gpio_;
-    bool led_on_;
-    esp_timer_handle_t timer_ = nullptr;
-};
-
-// ── ButtonSimService ────────────────────────────────────────────────────
-
-class ButtonSimService : public embed::Service {
-public:
-    const char* serviceName() const override { return "ButtonSimService"; }
-
-    embed::Signal<ButtonPressed> onButtonPressed;
-
-    explicit ButtonSimService(int gpio = GPIO_NUM_0)
-        : button_gpio_(gpio), press_count_(0)
-    {}
-
-    void start() override {
-        const esp_timer_create_args_t args = {
-            .callback = timerCallback,
-            .arg = this,
-            .dispatch_method = ESP_TIMER_TASK,
-            .name = "button_sim_timer",
-            .skip_unhandled_events = true
-        };
-        esp_timer_create(&args, &timer_);
-        esp_timer_start_periodic(timer_, 2'000'000); // 2s
-    }
-
-    void stop() override {
-        if (timer_) {
-            esp_timer_stop(timer_);
-            esp_timer_delete(timer_);
-            timer_ = nullptr;
-        }
-    }
-
-private:
-    static void timerCallback(void* arg) {
-        auto* self = static_cast<ButtonSimService*>(arg);
-        self->press_count_++;
-        ESP_LOGI("ButtonSim", "simulating press #%u on GPIO %d",
-                 static_cast<unsigned>(self->press_count_), self->button_gpio_);
-        self->onButtonPressed.emit({self->button_gpio_, false});
-    }
-
-    int button_gpio_;
-    uint32_t press_count_;
-    esp_timer_handle_t timer_ = nullptr;
-};
-
-// ── CogitorRpcDemo ──────────────────────────────────────────────────────
-
-/// Registers firmware RPC methods on CogitorIotService::rpc() (`rpc-list` is built-in).
-class CogitorRpcDemo : public embed::Service {
-public:
-    const char* serviceName() const override { return "CogitorRpcDemo"; }
-
-    void start() override {
-        auto* iot = embed::ServiceRegistry::instance()
-                        .getService<cogitor::iot::IotService>();
-        if (!iot) {
-            ESP_LOGE("CogitorRpc", "CogitorIotService not found");
-            return;
-        }
-
-        using cogitor::iot::rpcBool;
-        using cogitor::iot::rpcInt;
-        using cogitor::iot::rpcStr;
-        auto& rpc = iot->rpc();
-
-        static constexpr cogitor::iot::RpcParamDef kEcho[] = {rpcStr("msg")};
-        static constexpr cogitor::iot::RpcParamDef kReboot[] = {rpcInt("delayMs", false, 500)};
-        static constexpr cogitor::iot::RpcParamDef kFactoryReset[] = {rpcBool("confirm")};
-        static constexpr cogitor::iot::RpcParamDef kImportCreds[] = {rpcStr("json")};
-        static constexpr cogitor::iot::RpcParamDef kExportCreds[] = {rpcBool("secrets", false, false)};
-
-        rpc.add("echo", kEcho, onEcho, nullptr, "Echo a string");
-        // LED RPC (led_attach / set_led / …) owned by led applet — see embed_extra/led_applet.
-        rpc.add("reboot", kReboot, onReboot, nullptr, "Reboot device");
-        rpc.add("restart", kReboot, onReboot, nullptr, "Restart device");
-        rpc.add("factory_reset", kFactoryReset, onFactoryReset, nullptr,
-                "Wipe fctry WiFi+token and reboot into config AP");
-        rpc.add("config_portal", onConfigPortal, nullptr,
-                "Reboot into config AP without wiping credentials");
-        rpc.add("ota_rollback", kFactoryReset, onOtaRollback, nullptr,
-                "Boot previous OTA slot (confirm=true)");
-        rpc.add("import_credentials", kImportCreds, onImportCredentials, nullptr,
-                "Import WiFi+Cogitor from JSON string (params.json)");
-        rpc.add("export_credentials", kExportCreds, onExportCredentials, nullptr,
-                "Export credentials JSON (secrets=true includes token)");
-
-        ESP_LOGI("CogitorRpc", "RPC registered (%u + rpc-list)", rpc.count());
-    }
-
-    void stop() override {}
-
-private:
-    static void replyJson(cogitor::iot::IotService& iot,
-                          std::string_view id,
-                          int code,
-                          const char* message,
-                          cJSON* data)
-    {
-        char* printed = data ? cJSON_PrintUnformatted(data) : nullptr;
-        iot.respondRpc(id, code, message, printed ? printed : "{}");
-        if (printed) free(printed);
-        if (data) cJSON_Delete(data);
-    }
-
-    static void onEcho(cogitor::iot::IotService& iot,
-                       std::string_view id,
-                       const cogitor::iot::RpcParams& p,
-                       void*)
-    {
-        std::string msg;
-        if (!p.get("msg", msg)) {
-            iot.respondRpc(id, 400, "missing params.msg");
-            return;
-        }
-        ESP_LOGW("CogitorRpc", "Echo: %s", msg.c_str());
-        cJSON* data = cJSON_CreateObject();
-        cJSON_AddStringToObject(data, "msg", msg.c_str());
-        replyJson(iot, id, 0, "ok", data);
-    }
-
-    static void onReboot(cogitor::iot::IotService& iot,
-                         std::string_view id,
-                         const cogitor::iot::RpcParams& p,
-                         void*)
-    {
-        int delayMs = p.getInt("delayMs", 500);
-        if (delayMs < 0) delayMs = 0;
-        if (delayMs > 60000) delayMs = 60000;
-
-        iot.respondRpc(id, 0, "ok", "{\"rebooting\":true}");
-        embed::scheduleReboot(static_cast<uint32_t>(delayMs));
-    }
-
-    static void onFactoryReset(cogitor::iot::IotService& iot,
-                               std::string_view id,
-                               const cogitor::iot::RpcParams& p,
-                               void*)
-    {
-        bool confirm = false;
-        if (!p.get("confirm", confirm) || !confirm) {
-            iot.respondRpc(id, 400, "params.confirm=true required");
-            return;
-        }
-        const esp_err_t err = cogitor::iot::factoryResetSettings();
-        if (err != ESP_OK) {
-            iot.respondRpc(id, 500, esp_err_to_name(err));
-            return;
-        }
-        iot.respondRpc(id, 0, "ok", "{\"portal\":true}");
-        embed::scheduleReboot(800);
-    }
-
-    static void onConfigPortal(cogitor::iot::IotService& iot,
-                               std::string_view id,
-                               const cogitor::iot::RpcParams&,
-                               void*)
-    {
-        const esp_err_t err = embed::requestConfigPortal();
-        if (err != ESP_OK) {
-            iot.respondRpc(id, 500, esp_err_to_name(err));
-            return;
-        }
-        iot.respondRpc(id, 0, "ok", "{\"portal\":true}");
-        embed::scheduleReboot(800);
-    }
-
-    static void onImportCredentials(cogitor::iot::IotService& iot,
-                                    std::string_view id,
-                                    const cogitor::iot::RpcParams& p,
-                                    void*)
-    {
-        std::string json;
-        if (!p.get("json", json) || json.empty()) {
-            iot.respondRpc(id, 400, "params.json required (credentials object as string)");
-            return;
-        }
-        const esp_err_t err = cogitor::iot::importCredentialsJson(json.c_str());
-        if (err == ESP_ERR_INVALID_ARG) {
-            iot.respondRpc(id, 400, "invalid credentials JSON");
-            return;
-        }
-        if (err != ESP_OK) {
-            iot.respondRpc(id, 500, esp_err_to_name(err));
-            return;
-        }
-        iot.respondRpc(id, 0, "ok", "{\"imported\":true}");
-        embed::scheduleReboot(800);
-    }
-
-    static void onExportCredentials(cogitor::iot::IotService& iot,
-                                    std::string_view id,
-                                    const cogitor::iot::RpcParams& p,
-                                    void*)
-    {
-        const bool secrets = p.getBool("secrets", false);
-        char buf[2048]{};
-        const esp_err_t err = cogitor::iot::exportCredentialsJson(buf, sizeof(buf), secrets);
-        if (err != ESP_OK) {
-            iot.respondRpc(id, 500, esp_err_to_name(err));
-            return;
-        }
-        iot.respondRpc(id, 0, "ok", buf);
-    }
-
-    static void onOtaRollback(cogitor::iot::IotService& iot,
-                              std::string_view id,
-                              const cogitor::iot::RpcParams& p,
-                              void*)
-    {
-        bool confirm = false;
-        if (!p.get("confirm", confirm) || !confirm) {
-            iot.respondRpc(id, 400, "params.confirm=true required");
-            return;
-        }
-        const esp_err_t err = embed::rollbackFirmware();
-        if (err == ESP_ERR_NOT_FOUND) {
-            iot.respondRpc(id, 404, "no previous firmware slot");
-            return;
-        }
-        if (err != ESP_OK) {
-            iot.respondRpc(id, 500, esp_err_to_name(err));
-            return;
-        }
-        iot.respondRpc(id, 0, "ok", "{\"rollback\":true}");
-        embed::scheduleReboot(800);
-    }
-};
 
 // ── MonitorService ──────────────────────────────────────────────────────
 
@@ -417,20 +159,25 @@ public:
         auto& reg = embed::ServiceRegistry::instance();
         auto* wifi = reg.getService<embed::WifiService>();
         auto* metrics = reg.getService<embed::MetricsService>();
-        auto* mqtt = reg.getService<embed::MqttService>();
+        int mqttLinked = 0;
+#if EMBED_APPLET_HAS_MQTT
+        if (auto* mqtt = reg.getService<embed::MqttService>()) {
+            mqtt_connected_slot_.connect(mqtt->onConnected);
+            mqtt_disconnected_slot_.connect(mqtt->onDisconnected);
+            mqtt_message_slot_.connect(mqtt->onMessage);
+            mqttLinked = 1;
+        }
+#endif
 
         if (wifi) {
             wifi_connected_slot_.connect(wifi->onConnected);
             wifi_disconnected_slot_.connect(wifi->onDisconnected);
         }
-        if (metrics) metrics_slot_.connect(metrics->onMetricsCollected);
-        if (mqtt) {
-            mqtt_connected_slot_.connect(mqtt->onConnected);
-            mqtt_disconnected_slot_.connect(mqtt->onDisconnected);
-            mqtt_message_slot_.connect(mqtt->onMessage);
+        if (metrics) {
+            metrics_slot_.connect(metrics->onMetricsCollected);
         }
         ESP_LOGI("Monitor", "slots connected: wifi=%d metrics=%d mqtt=%d",
-                 wifi != nullptr, metrics != nullptr, mqtt != nullptr);
+                 wifi != nullptr, metrics != nullptr, mqttLinked);
     }
 
 private:
@@ -450,6 +197,7 @@ private:
                  msg.wifiConnected ? "UP" : "DOWN");
     }
 
+#if EMBED_APPLET_HAS_MQTT
     static void onMqttConnected(const embed::MqttConnected& msg, void* /*ctx*/) {
         ESP_LOGI("Monitor", "MQTT CONNECTED to %s", msg.brokerUri.c_str());
     }
@@ -461,13 +209,16 @@ private:
     static void onMqttMessage(const embed::MqttMessageReceived& msg, void* /*ctx*/) {
         ESP_LOGD("Monitor", "MQTT MSG: topic=%s len=%u", msg.topic.c_str(), msg.payload.size());
     }
+#endif
 
     embed::Slot<embed::WifiConnected> wifi_connected_slot_{onWifiConnected, this};
     embed::Slot<embed::WifiDisconnected> wifi_disconnected_slot_{onWifiDisconnected, this};
     embed::Slot<embed::MetricsCollected> metrics_slot_{onMetricsCollected, this};
+#if EMBED_APPLET_HAS_MQTT
     embed::Slot<embed::MqttConnected> mqtt_connected_slot_{onMqttConnected, this};
     embed::Slot<embed::MqttDisconnected> mqtt_disconnected_slot_{onMqttDisconnected, this};
     embed::Slot<embed::MqttMessageReceived> mqtt_message_slot_{onMqttMessage, this};
+#endif
 };
 
 // ── app_main ────────────────────────────────────────────────────────────
@@ -558,6 +309,7 @@ extern "C" void app_main() {
 #endif
     registry.createService<cogitor::iot::ConfigPortalService>();
 
+    static char transportPref[8] = {};
     const bool mqttOk = !portal && cogitorCreds && cogitorCreds->isValid();
     if (mqttOk) {
         ESP_LOGI(TAG, "Cogitor client_id=%s mqtt_uri=%s style=%s",
@@ -566,45 +318,7 @@ extern "C" void app_main() {
                      ? "short"
                      : "full");
 
-        // Boot transport: NVS applets/transport, else Kconfig default among
-        // transports compiled in (menuconfig Embed Applets).
-        static char transportPref[8] = {};
-#if EMBED_APPLET_HAS_COAP && (defined(CONFIG_EMBED_COGITOR_IOT_BOOT_COAP) || \
-                              defined(CONFIG_EMBED_COGITOR_IOT_TRANSPORT_COAP))
-        std::snprintf(transportPref, sizeof(transportPref), "coap");
-#elif EMBED_APPLET_HAS_MQTT
-        std::snprintf(transportPref, sizeof(transportPref), "mqtt");
-#else
-        std::snprintf(transportPref, sizeof(transportPref), "coap");
-#endif
-        {
-            embed::NvsStore nvs;
-            char pref[8]{};
-            if (nvs.open("applets", NVS_READONLY) == ESP_OK &&
-                nvs.getString("transport", pref, sizeof(pref))) {
-#if EMBED_APPLET_HAS_MQTT
-                if (std::strcmp(pref, "mqtt") == 0) {
-                    std::snprintf(transportPref, sizeof(transportPref), "mqtt");
-                }
-#endif
-#if EMBED_APPLET_HAS_COAP
-                if (std::strcmp(pref, "coap") == 0) {
-                    std::snprintf(transportPref, sizeof(transportPref), "coap");
-                }
-#endif
-            }
-            nvs.close();
-        }
-#if EMBED_APPLET_HAS_COAP && EMBED_APPLET_HAS_MQTT
-        if (std::strcmp(transportPref, "coap") == 0 && !cogitorCreds->hasDtlsPsk()) {
-            ESP_LOGW(TAG, "NVS/Kconfig want coap but no DTLS-PSK — falling back to mqtt");
-            std::snprintf(transportPref, sizeof(transportPref), "mqtt");
-        }
-#elif EMBED_APPLET_HAS_COAP
-        if (!cogitorCreds->hasDtlsPsk()) {
-            ESP_LOGE(TAG, "CoAP-only build but no DTLS-PSK in credentials");
-        }
-#endif
+        resolveTransportPref(transportPref, sizeof(transportPref), *cogitorCreds);
 
         const bool useCoap = std::strcmp(transportPref, "coap") == 0;
 #if EMBED_APPLET_HAS_MQTT
@@ -643,27 +357,9 @@ extern "C" void app_main() {
         registry.createService<cogitor::iot::LogService>();
 #endif
         registry.createService<cogitor::iot::DeviceInfo>();
-        registry.createService<CogitorRpcDemo>();
-
-        auto& applets = embed::applet::Runtime::instance();
-        if (applets.mountStorage() != ESP_OK) {
-            ESP_LOGW(TAG, "SPIFFS /storage mount failed — console !LS/!PUT unavailable");
-        }
 #if EMBED_APPLET_HAS_LED
         registry.createService<embed::LedStripService>();
 #endif
-        embed::applet::registerDefaultBuiltins(applets);
-        cogitor::iot::registerIotApplet(applets);
-#if EMBED_APPLET_HAS_LED
-        embed::registerLedApplets(applets);
-#endif
-        applets.bootstrap(transportPref);
-        if (auto* iot = registry.getService<cogitor::iot::IotService>()) {
-            cogitor::iot::registerAppletRpc(*iot);
-        }
-        ESP_LOGI(TAG, "boot transport=%s (compiled mqtt=%d coap=%d uart=%d rpc=%d)",
-                 transportPref, EMBED_APPLET_HAS_MQTT, EMBED_APPLET_HAS_COAP,
-                 EMBED_APPLET_HAS_UART, EMBED_APPLET_HAS_RPC);
     } else if (!portal) {
         ESP_LOGW(TAG,
                  "Cogitor creds missing — config HTTP on STA; "
@@ -677,7 +373,29 @@ extern "C" void app_main() {
              static_cast<unsigned long>(esp_get_free_heap_size()),
              portal ? 1 : 0);
 
+    // Services must start before applet bootstrap (e.g. LedStripService::attach needs hw_).
     registry.startAll();
+
+    if (mqttOk) {
+        auto& applets = embed::applet::Runtime::instance();
+        if (applets.mountStorage() != ESP_OK) {
+            ESP_LOGW(TAG, "SPIFFS /storage mount failed — console !LS/!PUT unavailable");
+        }
+        embed::applet::registerDefaultBuiltins(applets);
+        cogitor::iot::registerIotApplet(applets);
+#if EMBED_APPLET_HAS_LED
+        embed::registerLedApplets(applets);
+#endif
+        applets.bootstrap(transportPref);
+        if (auto* iot = registry.getService<cogitor::iot::IotService>()) {
+            cogitor::iot::registerAppletRpc(*iot);
+            cogitor::iot::registerDeviceRpc(*iot);
+        }
+        ESP_LOGI(TAG, "boot transport=%s (compiled mqtt=%d coap=%d uart=%d rpc=%d)",
+                 transportPref, EMBED_APPLET_HAS_MQTT, EMBED_APPLET_HAS_COAP,
+                 EMBED_APPLET_HAS_UART, EMBED_APPLET_HAS_RPC);
+    }
+
     if (portal) {
         ESP_LOGW(TAG, "CONFIG PORTAL AP=%s → http://192.168.4.1/", wifi->apSsid());
     } else if (mqttOk) {
