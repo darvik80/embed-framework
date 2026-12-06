@@ -29,7 +29,7 @@ on:
 env:
   # ── configurable paths ──────────────────────────────────────────
   SOURCE_DIR: "docs"                       # folder in THIS repo to sync
-  TARGET_REPO: "https://gitea.darvik.synology.me:8443/Cogitor/prd-review.git"
+  TARGET_REPO: "http://gitea:3000/Cogitor/prd-review.git"
   TARGET_SUBDIR: "embed-framework"         # subfolder inside target repo
   # ─────────────────────────────────────────────────────────────────
 
