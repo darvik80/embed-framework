@@ -62,7 +62,7 @@ jobs:
           PRD_TOKEN: ${{ secrets.PRD_SYNC_TOKEN }}
         run: |
           git clone --depth 1 \
-            "https://x-access-token:${PRD_TOKEN}@${TARGET_REPO#https://}" \
+            "http://x-access-token:${PRD_TOKEN}@${TARGET_REPO#https://}" \
             dest
 
       # ── 4. Sync source → target ─────────────────────────────────
