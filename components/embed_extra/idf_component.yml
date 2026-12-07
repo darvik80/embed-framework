@@ -2,5 +2,6 @@ version: "1.2.1"
 description: "ESP32 camera, MJPEG, and WS2812 LED strip for embed-framework"
 dependencies:
   idf: ">=5.5"
-  espressif/esp32-camera: "^2.1.6"
   espressif/led_strip: "^3.0.0"
+  # Always declared; CMake only links when CONFIG_EMBED_CAMERA=y.
+  espressif/esp32-camera: "^2.1.6"

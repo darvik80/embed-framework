@@ -12,6 +12,8 @@ namespace embed::applet {
 
 inline constexpr uint8_t kAbiVersion = 1;
 inline constexpr size_t kMaxNameLen = 15;
+/// Applet config JSON budget (storage / RPC product limit). Carried as a heap
+/// blob (`payload_ref`), not inside the event-loop Message size.
 inline constexpr size_t kMaxConfigBytes = 2 * 1024;
 inline constexpr char kStorageBase[] = "/storage";
 inline constexpr char kAppsDir[] = "/storage/apps";

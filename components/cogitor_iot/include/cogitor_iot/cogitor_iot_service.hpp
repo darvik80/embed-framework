@@ -14,13 +14,13 @@
 namespace cogitor::iot {
 
 struct AttributeUpdate {
-    embed::string<767> payload;
+    embed::payload_ref payload; ///< caller/slot must free
 };
 static_assert(embed::Message<AttributeUpdate>);
 
 struct AttributeResponse {
     embed::string<63> requestId;
-    embed::string<767> payload;
+    embed::payload_ref payload; ///< caller/slot must free
 };
 static_assert(embed::Message<AttributeResponse>);
 
@@ -33,12 +33,12 @@ struct NtpResponse {
 static_assert(embed::Message<NtpResponse>);
 
 struct OtaUpdate {
-    embed::string<1920> payload;
+    embed::payload_ref payload; ///< caller/slot must free
 };
 static_assert(embed::Message<OtaUpdate>);
 
 struct OtaCancel {
-    embed::string<255> payload;
+    embed::payload_ref payload; ///< caller/slot must free
 };
 static_assert(embed::Message<OtaCancel>);
 
@@ -147,7 +147,7 @@ private:
     static void onTransportDisconnected(const TransportDisconnected& msg, void* ctx);
     static void onTransportMessage(const TransportMessage& msg, void* ctx);
 
-    void handleMessage(Channel ch, std::string_view payload);
+    void handleMessage(Channel ch, embed::payload_ref payload);
 
     std::string allocRequestId();
     int publishRaw(Channel ch, std::string_view json, int qos, bool retain = false);

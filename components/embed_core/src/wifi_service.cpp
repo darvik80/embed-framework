@@ -1,6 +1,7 @@
 #include "embed_core/wifi_service.hpp"
 #include "embed_core/device_settings.hpp"
 #include "embed_core/nvs_store.hpp"
+#include "embed/log_rate.hpp"
 
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -55,7 +56,7 @@ void WifiService::start() {
         return;
     }
 
-    ESP_LOGI(TAG, "up");
+    ESP_LOGD(TAG, "up");
 }
 
 void WifiService::stop() {
@@ -112,7 +113,12 @@ esp_err_t WifiService::initEventLoop() {
 }
 
 esp_err_t WifiService::initWifiSdk() {
-    ESP_ERROR_CHECK(esp_netif_init());
+    esp_err_t ret = esp_netif_init();
+    // Already-init is OK on reopen; anything else must not abort the chip.
+    if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
+        ESP_LOGE(TAG, "netif init: %s", esp_err_to_name(ret));
+        return ret;
+    }
     if (softAp_) {
         esp_netif_create_default_wifi_ap();
     } else {
@@ -121,7 +127,7 @@ esp_err_t WifiService::initWifiSdk() {
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
 
-    esp_err_t ret = esp_wifi_init(&cfg);
+    ret = esp_wifi_init(&cfg);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "init: %s", esp_err_to_name(ret));
         return ret;
@@ -159,6 +165,7 @@ esp_err_t WifiService::initWifiSdk() {
 #endif
         {
             wifiConfig_.ap.authmode = WIFI_AUTH_OPEN;
+            ESP_LOGW(TAG, "softap OPEN (set EMBED_CONFIG_AP_PASSWORD)");
         }
 
         ret = esp_wifi_set_config(WIFI_IF_AP, &wifiConfig_);
@@ -260,7 +267,17 @@ void WifiService::processWifiEvent(int32_t event_id, void* event_data) {
 
     case WIFI_EVENT_STA_DISCONNECTED: {
         auto* event = static_cast<wifi_event_sta_disconnected_t*>(event_data);
-        ESP_LOGW(TAG, "down reason=%d", event->reason);
+        static int64_t s_downLastUs = 0;
+        static uint32_t s_downSuppressed = 0;
+        if (logRateAllow(s_downLastUs, s_downSuppressed)) {
+            if (s_downSuppressed > 0) {
+                ESP_LOGW(TAG, "down reason=%d (+%u)", event->reason,
+                         static_cast<unsigned>(s_downSuppressed));
+                s_downSuppressed = 0;
+            } else {
+                ESP_LOGW(TAG, "down reason=%d", event->reason);
+            }
+        }
         handle(WifiDisconnectEvent{.reason = event->reason});
 
         if (retryCount_ <= CONFIG_EMBED_WIFI_MAX_RETRY) {
@@ -286,7 +303,7 @@ void WifiService::processIpEvent(int32_t event_id, void* event_data) {
     switch (event_id) {
     case IP_EVENT_STA_GOT_IP: {
         auto* event = static_cast<ip_event_got_ip_t*>(event_data);
-        ESP_LOGI(TAG, "ip=" IPSTR, IP2STR(&event->ip_info.ip));
+        ESP_LOGD(TAG, "ip=" IPSTR, IP2STR(&event->ip_info.ip));
 
         WifiGotIpEvent gotIp{};
         snprintf(gotIp.ip.data(), gotIp.ip.capacity() + 1, IPSTR, IP2STR(&event->ip_info.ip));
@@ -295,7 +312,7 @@ void WifiService::processIpEvent(int32_t event_id, void* event_data) {
     }
 
     case IP_EVENT_STA_LOST_IP:
-        ESP_LOGI(TAG, "ip lost");
+        ESP_LOGD(TAG, "ip lost");
         handle(WifiDisconnectEvent{.reason = WIFI_REASON_STA_LEAVING});
         break;
 

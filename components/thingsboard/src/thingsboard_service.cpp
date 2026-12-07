@@ -189,7 +189,7 @@ int ThingsBoardService::respondRpc(uint32_t requestId, std::string_view jsonPayl
 void ThingsBoardService::onMqttConnected(const embed::MqttConnected& /*msg*/, void* ctx)
 {
     auto* self = static_cast<ThingsBoardService*>(ctx);
-    ESP_LOGD(TAG, "up → subscribe");
+    ESP_LOGD(TAG, "up -> subscribe");
     self->subscribeAll();
 }
 
@@ -203,8 +203,9 @@ void ThingsBoardService::onMqttDisconnected(const embed::MqttDisconnected& /*msg
 void ThingsBoardService::onMqttMessage(const embed::MqttMessageReceived& msg, void* ctx)
 {
     auto* self = static_cast<ThingsBoardService*>(ctx);
-    self->handleMessage(msg.topic.c_str(),
-                        std::string_view(msg.payload.c_str(), msg.payload.size()));
+    embed::payload_ref payload = msg.payload;
+    const_cast<embed::MqttMessageReceived&>(msg).payload = {};
+    self->handleMessage(msg.topic.c_str(), payload);
 }
 
 void ThingsBoardService::subscribeAll()
@@ -227,13 +228,15 @@ void ThingsBoardService::unsubscribeAll()
     subscribed_ = false;
 }
 
-void ThingsBoardService::handleMessage(std::string_view topic, std::string_view payload)
+void ThingsBoardService::handleMessage(std::string_view topic, embed::payload_ref payload)
 {
+    const std::string_view view = payload.view();
+
     if (Topics::isRpcRequest(topic)) {
         RpcRequest req{};
         req.requestId = Topics::parseRpcRequestId(topic);
 
-        cJSON* root = cJSON_ParseWithLength(payload.data(), payload.size());
+        cJSON* root = cJSON_ParseWithLength(view.data(), view.size());
         if (root) {
             cJSON* method = cJSON_GetObjectItemCaseSensitive(root, "method");
             cJSON* params = cJSON_GetObjectItemCaseSensitive(root, "params");
@@ -243,41 +246,56 @@ void ThingsBoardService::handleMessage(std::string_view topic, std::string_view 
             if (params) {
                 char* printed = cJSON_PrintUnformatted(params);
                 if (printed) {
-                    req.params = printed;
+                    auto blob = embed::bytes::copyOf(printed, std::strlen(printed));
                     free(printed);
+                    if (blob) {
+                        req.params = blob.release();
+                    }
                 }
             }
             cJSON_Delete(root);
+            payload.free();
         } else {
             ESP_LOGW(TAG, "RPC payload is not JSON, forwarding raw");
-            req.params.assign(payload.data(), payload.size());
+            req.params = payload;
+            payload = {};
         }
 
         ESP_LOGD(TAG, "RPC req id=%lu method=%s",
                  static_cast<unsigned long>(req.requestId), req.method.c_str());
-        onRpcRequest.emit(req);
+        if (!onRpcRequest.emit(req)) {
+            req.params.free();
+        }
         return;
     }
 
     if (Topics::isAttributeResponse(topic)) {
         AttributeResponse res{};
         res.requestId = Topics::parseTrailingId(topic);
-        res.payload.assign(payload.data(), payload.size());
+        res.payload = payload;
+        payload = {};
         ESP_LOGD(TAG, "attr rsp id=%lu len=%u",
                  static_cast<unsigned long>(res.requestId),
-                 static_cast<unsigned>(res.payload.size()));
-        onAttributeResponse.emit(res);
+                 static_cast<unsigned>(res.payload.len));
+        if (!onAttributeResponse.emit(res)) {
+            res.payload.free();
+        }
         return;
     }
 
     if (Topics::isAttributeUpdate(topic)) {
         AttributeUpdate upd{};
-        upd.payload.assign(payload.data(), payload.size());
+        upd.payload = payload;
+        payload = {};
         ESP_LOGD(TAG, "shared upd len=%u",
-                 static_cast<unsigned>(upd.payload.size()));
-        onAttributeUpdate.emit(upd);
+                 static_cast<unsigned>(upd.payload.len));
+        if (!onAttributeUpdate.emit(upd)) {
+            upd.payload.free();
+        }
         return;
     }
+
+    payload.free();
 }
 
 } // namespace thingsboard

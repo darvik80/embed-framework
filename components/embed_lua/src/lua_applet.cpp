@@ -8,6 +8,7 @@
 #include "embed_core/nvs_store.hpp"
 
 #include "cJSON.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "sdkconfig.h"
 
@@ -32,8 +33,22 @@ static constexpr size_t kDefaultMem = CONFIG_EMBED_LUA_MEM_KB * 1024;
 #else
 static constexpr size_t kDefaultMem = 64 * 1024;
 #endif
+#if defined(CONFIG_EMBED_LUA_MEM_KB_NO_PSRAM)
+static constexpr size_t kNoPsramMem = CONFIG_EMBED_LUA_MEM_KB_NO_PSRAM * 1024;
+#else
+static constexpr size_t kNoPsramMem = 24 * 1024;
+#endif
 
 namespace {
+
+[[nodiscard]] size_t effectiveLuaMemLimit(size_t wanted)
+{
+    if (heap_caps_get_total_size(MALLOC_CAP_SPIRAM) == 0 && wanted > kNoPsramMem) {
+        return kNoPsramMem;
+    }
+    return wanted;
+}
+
 
 struct AllocCtx {
     size_t used = 0;
@@ -43,17 +58,30 @@ struct AllocCtx {
 void* luaAlloc(void* ud, void* ptr, size_t osize, size_t nsize)
 {
     auto* ctx = static_cast<AllocCtx*>(ud);
+    constexpr uint32_t kCaps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
     if (nsize == 0) {
         if (ptr) {
             ctx->used -= osize;
-            std::free(ptr);
+            heap_caps_free(ptr);
         }
         return nullptr;
     }
     if (ctx->used - (ptr ? osize : 0) + nsize > ctx->limit) {
         return nullptr;
     }
-    void* nptr = std::realloc(ptr, nsize);
+    void* nptr = nullptr;
+    if (!ptr) {
+        nptr = heap_caps_malloc(nsize, kCaps);
+        // Fall back to internal DRAM if PSRAM missing / exhausted.
+        if (!nptr) {
+            nptr = heap_caps_malloc(nsize, MALLOC_CAP_8BIT);
+        }
+    } else {
+        nptr = heap_caps_realloc(ptr, nsize, kCaps);
+        if (!nptr) {
+            nptr = heap_caps_realloc(ptr, nsize, MALLOC_CAP_8BIT);
+        }
+    }
     if (nptr) {
         ctx->used = ctx->used - (ptr ? osize : 0) + nsize;
     }
@@ -84,7 +112,15 @@ esp_err_t LuaApplet::openVm()
         }
     }
     g_alloc = {};
-    g_alloc.limit = memLimit_;
+    const size_t limit = effectiveLuaMemLimit(memLimit_);
+    g_alloc.limit = limit;
+    if (limit < memLimit_) {
+        ESP_LOGW(TAG, "lua mem cap %u KB (no PSRAM; want %u)",
+                 static_cast<unsigned>(limit / 1024),
+                 static_cast<unsigned>(memLimit_ / 1024));
+    } else {
+        ESP_LOGI(TAG, "lua mem limit=%u KB", static_cast<unsigned>(limit / 1024));
+    }
     L_ = lua_newstate(&luaAlloc, &g_alloc);
     if (!L_) {
         std::snprintf(fail_, sizeof(fail_), "lua_newstate OOM");
@@ -96,6 +132,9 @@ esp_err_t LuaApplet::openVm()
     if (tickBudget_ > 0) {
         lua_sethook(L_, &instructionHook, LUA_MASKCOUNT, static_cast<int>(tickBudget_));
     }
+    ESP_LOGD(TAG, "lua vm up used=%u/%u",
+             static_cast<unsigned>(g_alloc.used),
+             static_cast<unsigned>(g_alloc.limit));
     return ESP_OK;
 }
 

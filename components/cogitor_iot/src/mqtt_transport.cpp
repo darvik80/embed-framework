@@ -155,7 +155,7 @@ void MqttTransport::unsubscribeDownstream()
 void MqttTransport::onMqttConnected(const embed::MqttConnected& msg, void* ctx)
 {
     auto* self = static_cast<MqttTransport*>(ctx);
-    ESP_LOGD(TAG, "session up → subscribe");
+    ESP_LOGD(TAG, "session up -> subscribe");
     self->subscribeDownstream();
 
     TransportConnected out{};
@@ -178,13 +178,19 @@ void MqttTransport::onMqttMessage(const embed::MqttMessageReceived& msg, void* c
 {
     auto* self = static_cast<MqttTransport*>(ctx);
     Channel ch{};
+    // Take ownership of the blob from the Signal copy (single consumer path).
+    embed::payload_ref payload = msg.payload;
+    const_cast<embed::MqttMessageReceived&>(msg).payload = {};
     if (!self->classify(std::string_view(msg.topic.c_str(), msg.topic.size()), ch)) {
+        payload.free();
         return;
     }
     TransportMessage out{};
     out.channel = ch;
-    out.payload.assign(msg.payload.c_str(), msg.payload.size());
-    self->onMessage.emit(out);
+    out.payload = payload;
+    if (!self->onMessage.emit(out)) {
+        out.payload.free();
+    }
 }
 
 } // namespace cogitor::iot

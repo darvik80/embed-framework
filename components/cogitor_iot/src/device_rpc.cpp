@@ -87,6 +87,11 @@ void onConfigPortal(IotService& iot, std::string_view id, const RpcParams&, void
 
 void onImportCredentials(IotService& iot, std::string_view id, const RpcParams& p, void*)
 {
+    bool confirm = false;
+    if (!p.get("confirm", confirm) || !confirm) {
+        iot.respondRpc(id, 400, "params.confirm=true required");
+        return;
+    }
     std::string json;
     if (!p.get("json", json) || json.empty()) {
         iot.respondRpc(id, 400, "params.json required (credentials object as string)");
@@ -108,6 +113,13 @@ void onImportCredentials(IotService& iot, std::string_view id, const RpcParams& 
 void onExportCredentials(IotService& iot, std::string_view id, const RpcParams& p, void*)
 {
     const bool secrets = p.getBool("secrets", false);
+    if (secrets) {
+        bool confirm = false;
+        if (!p.get("confirm", confirm) || !confirm) {
+            iot.respondRpc(id, 400, "params.confirm=true required when secrets=true");
+            return;
+        }
+    }
     char buf[2048]{};
     const esp_err_t err = exportCredentialsJson(buf, sizeof(buf), secrets);
     if (err != ESP_OK) {
@@ -146,8 +158,14 @@ void registerDeviceRpc(IotService& iot)
     static constexpr RpcParamDef kEcho[] = {rpcStr("msg")};
     static constexpr RpcParamDef kReboot[] = {rpcInt("delayMs", false, 500)};
     static constexpr RpcParamDef kFactoryReset[] = {rpcBool("confirm")};
-    static constexpr RpcParamDef kImportCreds[] = {rpcStr("json")};
-    static constexpr RpcParamDef kExportCreds[] = {rpcBool("secrets", false, false)};
+    static constexpr RpcParamDef kImportCreds[] = {
+        rpcBool("confirm"),
+        rpcStr("json"),
+    };
+    static constexpr RpcParamDef kExportCreds[] = {
+        rpcBool("secrets", false, false),
+        rpcBool("confirm", false, false),
+    };
 
     rpc.add("echo", kEcho, onEcho, nullptr, "Echo a string");
     rpc.add("reboot", kReboot, onReboot, nullptr, "Reboot device");
@@ -159,9 +177,9 @@ void registerDeviceRpc(IotService& iot)
     rpc.add("ota_rollback", kFactoryReset, onOtaRollback, nullptr,
             "Boot previous OTA slot (confirm=true)");
     rpc.add("import_credentials", kImportCreds, onImportCredentials, nullptr,
-            "Import WiFi+Cogitor from JSON string (params.json)");
+            "Import WiFi+Cogitor from JSON (confirm=true + params.json)");
     rpc.add("export_credentials", kExportCreds, onExportCredentials, nullptr,
-            "Export credentials JSON (secrets=true includes token)");
+            "Export credentials JSON (secrets=true needs confirm=true)");
 
     ESP_LOGD(TAG, "rpc +%u", rpc.count());
 }

@@ -176,7 +176,7 @@ bool RpcRegistry::dispatch(IotService& iot, const RpcRequest& req) const
         return false;
     }
 
-    const RpcParams params(req.params.c_str());
+    const RpcParams params(req.params.view());
     e->handler(iot, req.requestId.c_str(), params, e->ctx);
     return true;
 }

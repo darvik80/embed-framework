@@ -8,10 +8,22 @@ menu "Embed Lua Applet"
             Platform editor uses applet source-* RPC.
 
     config EMBED_LUA_MEM_KB
-        int "Lua heap limit (KB)"
+        int "Lua heap limit (KB, with PSRAM)"
         depends on EMBED_APPLET_LUA
         range 16 256
         default 64
+        help
+            Product quota for the Lua VM heap (PSRAM-first). Change only when
+            a product script needs more — not as a DRAM workaround.
+
+    config EMBED_LUA_MEM_KB_NO_PSRAM
+        int "Lua heap limit without PSRAM (KB)"
+        depends on EMBED_APPLET_LUA
+        range 8 64
+        default 24
+        help
+            Effective limit is min(EMBED_LUA_MEM_KB, this) when SPIRAM total
+            size is 0. Full 64 KB Lua requires a PSRAM SKU.
 
     config EMBED_LUA_SCRIPT_MAX
         int "Max script size (bytes)"

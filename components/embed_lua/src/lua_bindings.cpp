@@ -50,6 +50,11 @@ embed::LedStripService* strip()
     return embed::ServiceRegistry::instance().getService<embed::LedStripService>();
 }
 
+int l_log_debug(lua_State* L)
+{
+    ESP_LOGV(TAG, "%s", luaL_checkstring(L, 1));
+    return 0;
+}
 int l_log_info(lua_State* L)
 {
     ESP_LOGD(TAG, "%s", luaL_checkstring(L, 1));
@@ -339,7 +344,8 @@ void registerBindings(lua_State* L)
 {
     g_timers.reserve(16); // stable addresses for esp_timer .arg
     static const luaL_Reg logR[] = {
-        {"info", l_log_info}, {"warn", l_log_warn}, {"error", l_log_error}, {nullptr, nullptr}};
+        {"debug", l_log_debug}, {"info", l_log_info}, {"warn", l_log_warn},
+        {"error", l_log_error}, {nullptr, nullptr}};
     static const luaL_Reg gpioR[] = {
         {"mode", l_gpio_mode}, {"write", l_gpio_write}, {"read", l_gpio_read}, {nullptr, nullptr}};
     static const luaL_Reg ledR[] = {{"attach", l_led_attach},

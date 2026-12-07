@@ -180,16 +180,15 @@ bool parseRpcRequest(std::string_view payload, RpcRequest& out)
         char* printed = cJSON_PrintUnformatted(params);
         if (printed) {
             const size_t n = std::strlen(printed);
-            if (n > decltype(out.params)::capacity()) {
-                CI_LOGE("truncated %u>%u — drop",
-                        static_cast<unsigned>(n),
-                        static_cast<unsigned>(decltype(out.params)::capacity()));
-                free(printed);
+            auto blob = embed::bytes::copyOf(printed, n);
+            free(printed);
+            if (!blob) {
+                CI_LOGE("params %u B drop (oversize or OOM)",
+                        static_cast<unsigned>(n));
                 cJSON_Delete(root);
                 return false;
             }
-            out.params = printed;
-            free(printed);
+            out.params = blob.release();
         }
     }
 

@@ -92,7 +92,7 @@ struct CoapCallbacks {
         case COAP_EVENT_SESSION_CLOSED:
         case COAP_EVENT_TCP_CLOSED:
         case COAP_EVENT_TCP_FAILED:
-            ESP_LOGW(TAG, "session event 0x%x → reconnect", static_cast<unsigned>(event));
+            ESP_LOGW(TAG, "session event 0x%x -> reconnect", static_cast<unsigned>(event));
             self->dead_ = true;
             break;
         default:
@@ -114,7 +114,7 @@ struct CoapCallbacks {
         case COAP_NACK_TLS_FAILED:
         case COAP_NACK_TLS_LAYER_FAILED:
         case COAP_NACK_ICMP_ISSUE:
-            ESP_LOGW(TAG, "nack reason=%d → reconnect", static_cast<int>(reason));
+            ESP_LOGW(TAG, "nack reason=%d -> reconnect", static_cast<int>(reason));
             self->dead_ = true;
             break;
         default:
@@ -197,13 +197,18 @@ struct CoapCallbacks {
                 size_t len = 0;
                 const uint8_t* data = nullptr;
                 if (coap_get_data(received, &len, &data) && data && len > 0) {
-                    note.payload.assign(reinterpret_cast<const char*>(data), len);
+                    auto blob = embed::bytes::copyOf(data, len);
+                    if (blob) {
+                        note.payload = blob.release();
+                    }
                 }
                 if (!note.payload.empty()) {
                     ESP_LOGD(TAG, "uplink reply %s code=%u.%02u payload=%u",
                              pathBuf, code >> 5, code & 0x1f,
-                             static_cast<unsigned>(note.payload.size()));
-                    self->onNotification.emit(note);
+                             static_cast<unsigned>(note.payload.len));
+                    if (!self->onNotification.emit(note)) {
+                        note.payload.free();
+                    }
                 } else {
                     ESP_LOGD(TAG, "uplink ack %s code=%u.%02u",
                              pathBuf, code >> 5, code & 0x1f);
@@ -235,14 +240,23 @@ struct CoapCallbacks {
         size_t len = 0;
         const uint8_t* data = nullptr;
         if (coap_get_data(received, &len, &data) && data && len > 0) {
-            note.payload.assign(reinterpret_cast<const char*>(data), len);
+            auto blob = embed::bytes::copyOf(data, len);
+            if (blob) {
+                note.payload = blob.release();
+            }
         }
-        if (!note.payload.empty() && note.payload != "{}" && note.payload != "null") {
-            ESP_LOGD(TAG, "observe notify %s payload=%u", self->observe_[obsIdx].c_str(),
-                     static_cast<unsigned>(note.payload.size()));
+        if (!note.payload.empty()) {
+            const auto v = note.payload.view();
+            if (v != "{}" && v != "null") {
+                ESP_LOGD(TAG, "observe notify %s payload=%u",
+                         self->observe_[obsIdx].c_str(),
+                         static_cast<unsigned>(note.payload.len));
+            }
         }
         // Registration ACK is often 2.05 + "{}" — still emit; transport filters empty.
-        self->onNotification.emit(note);
+        if (!self->onNotification.emit(note)) {
+            note.payload.free();
+        }
         return COAP_RESPONSE_OK;
     }
 
@@ -419,7 +433,7 @@ void Client::run()
         }
         if (session_ && connected_ &&
             coap_session_get_state(session_) != COAP_SESSION_STATE_ESTABLISHED) {
-            ESP_LOGW(TAG, "session state not ESTABLISHED → reconnect");
+            ESP_LOGW(TAG, "session state not ESTABLISHED -> reconnect");
             dead_ = true;
             teardownSession(now, 2);
         }
@@ -438,7 +452,7 @@ void Client::run()
                 ++pingFailCount_;
                 ESP_LOGW(TAG, "ping failed (%u/3)", static_cast<unsigned>(pingFailCount_));
                 if (pingFailCount_ >= 3) {
-                    ESP_LOGW(TAG, "ping failed ×3 → reconnect");
+                    ESP_LOGW(TAG, "ping failed x3 -> reconnect");
                     dead_ = true;
                 }
             } else {
@@ -509,7 +523,7 @@ void Client::beginConnect(uint64_t now)
     connectStartMs_ = now;
     established_ = false;
     dead_ = false;
-    ESP_LOGI(TAG, "dtls %s:%u", host_.c_str(), static_cast<unsigned>(port_));
+    ESP_LOGD(TAG, "dtls %s:%u", host_.c_str(), static_cast<unsigned>(port_));
 }
 
 void Client::onEstablished(uint64_t now)
@@ -524,7 +538,7 @@ void Client::onEstablished(uint64_t now)
     observesDeadlineMs_ = now + 20'000; // still require r/cmd (see maybeEmitConnected)
     uplinkHoldoffMs_ = now + 60'000;    // until settle moves this earlier
     nextRpcObserveRefreshMs_ = 0;
-    ESP_LOGI(TAG, "up %s:%u", host_.c_str(), static_cast<unsigned>(port_));
+    ESP_LOGD(TAG, "session %s:%u", host_.c_str(), static_cast<unsigned>(port_));
 
     observeNext_ = 0;
     nextObserveMs_ = now;
@@ -639,7 +653,8 @@ void Client::maybeEmitConnected(uint64_t now)
             }
         }
     } else {
-        ESP_LOGI(TAG, "observe ok %u",
+        ESP_LOGI(TAG, "up %s:%u obs=%u",
+                 host_.c_str(), static_cast<unsigned>(port_),
                  static_cast<unsigned>(observeCount_));
     }
     stateEmitted_ = true;

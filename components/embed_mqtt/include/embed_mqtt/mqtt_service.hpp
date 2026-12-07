@@ -39,12 +39,11 @@ struct MqttDisconnected {
 };
 static_assert(embed::Message<MqttDisconnected>);
 
-/// Emitted when an incoming MQTT message arrives.
-/// payload capacity is sized for OTA JSON (url + sha256 + sign).
-/// Longer broker payloads are truncated; see MqttService logs.
+/// Incoming MQTT message. `payload` is a heap blob (PSRAM-first);
+/// single Slot must free (or transfer) it. Oversized frames are dropped.
 struct MqttMessageReceived {
     embed::string<127> topic;
-    embed::string<1920> payload;
+    embed::payload_ref payload;
 };
 static_assert(embed::Message<MqttMessageReceived>);
 

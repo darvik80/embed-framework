@@ -5,7 +5,7 @@ idf_component_register(
         "src/signal_slot.cpp"
         "src/crypto.cpp"
     INCLUDE_DIRS "include"
-    REQUIRES "esp_event" "esp_system" "freertos" "mbedtls"
+    REQUIRES "esp_event" "esp_system" "freertos" "mbedtls" "heap"
     PRIV_REQUIRES ""
 )
 

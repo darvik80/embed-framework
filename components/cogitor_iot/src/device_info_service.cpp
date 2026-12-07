@@ -139,22 +139,28 @@ void DeviceInfo::onConnected(const IotConnected&, void* ctx)
 void DeviceInfo::onAttrUpdate(const AttributeUpdate& upd, void* ctx)
 {
     auto* self = static_cast<DeviceInfo*>(ctx);
+    embed::payload_ref payload = upd.payload;
+    const_cast<AttributeUpdate&>(upd).payload = {};
     if (!self->desiredEnabled_) {
+        payload.free();
         return;
     }
-    auto parsed = parseAttributeUpdate(
-        std::string_view(upd.payload.c_str(), upd.payload.size()));
+    auto parsed = parseAttributeUpdate(payload.view());
+    payload.free();
     ESP_LOGD(TAG, "desired len=%u", static_cast<unsigned>(parsed.desiredJson.size()));
 }
 
 void DeviceInfo::onAttrResponse(const AttributeResponse& res, void* ctx)
 {
     auto* self = static_cast<DeviceInfo*>(ctx);
+    embed::payload_ref payload = res.payload;
+    const_cast<AttributeResponse&>(res).payload = {};
     if (!self->desiredEnabled_) {
+        payload.free();
         return;
     }
-    auto parsed = parseAttributeResponse(
-        std::string_view(res.payload.c_str(), res.payload.size()));
+    auto parsed = parseAttributeResponse(payload.view());
+    payload.free();
     ESP_LOGD(TAG, "attr rsp rid=%s rep=%u des=%u",
              res.requestId.c_str(),
              static_cast<unsigned>(parsed.reportedJson.size()),

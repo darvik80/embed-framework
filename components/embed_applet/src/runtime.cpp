@@ -346,7 +346,7 @@ void Runtime::transportSwitchTask(void* arg)
     // Let the RPC reply leave on the current session first.
     vTaskDelay(pdMS_TO_TICKS(400));
     const char* want = self->pendingTransport_;
-    ESP_LOGW(TAG, "transport.set → %s (reboot)", want);
+    ESP_LOGW(TAG, "transport.set -> %s (reboot)", want);
     self->transportPending_ = false;
     // Full reboot: tear down MQTT/CoAP/libcoap completely; bootstrap reads NVS.
     embed::scheduleReboot(200);
@@ -495,7 +495,7 @@ void Runtime::bootstrap(const char* compiledTransport)
 
     if (!loadAutostart()) {
         // First boot: enable all Normal applets, then remember the set.
-        ESP_LOGI(TAG, "autostart miss → start all");
+        ESP_LOGI(TAG, "autostart miss -> start all");
         startNormals(nullptr);
         persistAutostart();
     }

@@ -56,7 +56,7 @@ void AlicloudService::stop()
 void AlicloudService::onMqttConnected(const embed::MqttConnected& /*msg*/, void* ctx)
 {
     auto* self = static_cast<AlicloudService*>(ctx);
-    ESP_LOGD(TAG, "up → subscribe modules");
+    ESP_LOGD(TAG, "up -> subscribe modules");
     self->notifyConnected();
 }
 
@@ -70,9 +70,12 @@ void AlicloudService::onMqttDisconnected(const embed::MqttDisconnected& /*msg*/,
 void AlicloudService::onMqttMessage(const embed::MqttMessageReceived& msg, void* ctx)
 {
     auto* self = static_cast<AlicloudService*>(ctx);
+    embed::payload_ref payload = msg.payload;
+    const_cast<embed::MqttMessageReceived&>(msg).payload = {};
     self->dispatchMessage(msg.topic.c_str(),
-                          msg.payload.c_str(),
-                          static_cast<int>(msg.payload.size()));
+                          reinterpret_cast<const char*>(payload.data),
+                          static_cast<int>(payload.len));
+    payload.free();
 }
 
 void AlicloudService::dispatchMessage(std::string_view topic, const char* data, int len)

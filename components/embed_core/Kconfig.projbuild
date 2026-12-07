@@ -42,10 +42,11 @@ menu "Embed Framework — Config Portal"
             AP name is "{prefix}-{MAC4}{MAC5}", e.g. embed-A1B2.
 
     config EMBED_CONFIG_AP_PASSWORD
-        string "SoftAP password (empty = open)"
+        string "SoftAP password (empty = open, not for field)"
         default ""
         help
-            WPA2 password for the config AP. Leave empty for an open network.
+            WPA2 password for the config AP. Empty = WIFI_AUTH_OPEN (lab only).
+            Set a password before shipping devices on untrusted RF.
 
     config EMBED_CONFIG_RESET_GPIO
         int "Factory-reset hold GPIO (-1 = disable)"
@@ -77,6 +78,17 @@ menu "Embed Framework — Config Portal"
         help
             After the device has been running this long, the EN/RST press
             counter is zeroed so a later single reset is just a reboot.
+
+endmenu
+
+menu "Embed Framework — Diagnostics"
+
+    config EMBED_MONITOR_LOG
+        bool "MonitorService (mirror wifi/mqtt/metrics to log)"
+        default n
+        help
+            Thin Slot mirror for wifi/mqtt/metrics. Off by default — duplicates
+            existing service logs and costs flash + a ServiceRegistry slot.
 
 endmenu
 

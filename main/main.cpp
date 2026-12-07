@@ -102,7 +102,7 @@ bool tryPortalUartRestore(uint32_t waitMs)
         uart_driver_delete(kPort);
     }
     if (ok) {
-        ESP_LOGW(TAG, "backup ok → reboot");
+        ESP_LOGW(TAG, "backup ok -> reboot");
         esp_restart();
     }
     return false;
@@ -139,7 +139,7 @@ void resolveTransportPref(char* out, size_t outLen, const cogitor::iot::CogitorC
     }
 #if EMBED_APPLET_HAS_COAP && EMBED_APPLET_HAS_MQTT
     if (std::strcmp(out, "coap") == 0 && !creds.hasDtlsPsk()) {
-        ESP_LOGW(TAG, "coap wanted, no psk → mqtt");
+        ESP_LOGW(TAG, "coap wanted, no psk -> mqtt");
         std::snprintf(out, outLen, "mqtt");
     }
 #elif EMBED_APPLET_HAS_COAP
@@ -153,8 +153,9 @@ void resolveTransportPref(char* out, size_t outLen, const cogitor::iot::CogitorC
 
 } // namespace
 
-// ── MonitorService ──────────────────────────────────────────────────────
+// ── MonitorService (optional; menuconfig EMBED_MONITOR_LOG) ─────────────
 
+#if CONFIG_EMBED_MONITOR_LOG
 class MonitorService : public embed::Service {
 public:
     const char* serviceName() const override { return "MonitorService"; }
@@ -213,7 +214,11 @@ private:
     }
 
     static void onMqttMessage(const embed::MqttMessageReceived& msg, void* /*ctx*/) {
-        ESP_LOGD(TAG, "mqtt %s len=%u", msg.topic.c_str(), msg.payload.size());
+        ESP_LOGD(TAG, "mqtt %s len=%u", msg.topic.c_str(),
+                 static_cast<unsigned>(msg.payload.len));
+        // Monitor is not the owning consumer when cogitor transport is linked;
+        // do not free — MqttTransport owns the blob.
+        (void)msg;
     }
 #endif
 
@@ -226,6 +231,7 @@ private:
     embed::Slot<embed::MqttMessageReceived> mqtt_message_slot_{onMqttMessage, this};
 #endif
 };
+#endif // CONFIG_EMBED_MONITOR_LOG
 
 // ── app_main ────────────────────────────────────────────────────────────
 
@@ -372,9 +378,11 @@ extern "C" void app_main() {
                  "or hold BOOT to open SoftAP portal");
     }
 
+#if CONFIG_EMBED_MONITOR_LOG
     registry.createService<MonitorService>();
+#endif
 
-    ESP_LOGI(TAG, "services=%zu heap=%lu portal=%d",
+    ESP_LOGD(TAG, "services=%zu heap=%lu portal=%d",
              registry.count(),
              static_cast<unsigned long>(esp_get_free_heap_size()),
              portal ? 1 : 0);
@@ -400,7 +408,7 @@ extern "C" void app_main() {
             cogitor::iot::registerAppletRpc(*iot);
             cogitor::iot::registerDeviceRpc(*iot);
         }
-        ESP_LOGI(TAG, "boot tx=%s mqtt=%d coap=%d uart=%d rpc=%d",
+        ESP_LOGD(TAG, "boot tx=%s mqtt=%d coap=%d uart=%d rpc=%d",
                  transportPref, EMBED_APPLET_HAS_MQTT, EMBED_APPLET_HAS_COAP,
                  EMBED_APPLET_HAS_UART, EMBED_APPLET_HAS_RPC);
     }
@@ -408,7 +416,7 @@ extern "C" void app_main() {
     if (portal) {
         ESP_LOGW(TAG, "portal ap=%s http://192.168.4.1/", wifi->apSsid());
     } else if (mqttOk) {
-        ESP_LOGI(TAG, "up %.*s.%.*s",
+        ESP_LOGD(TAG, "ready %.*s.%.*s",
                  static_cast<int>(cogitorCreds->productId().size()),
                  cogitorCreds->productId().data(),
                  static_cast<int>(cogitorCreds->deviceId().size()),

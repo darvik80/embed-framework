@@ -1,7 +1,15 @@
 menu "Embed Extra — Camera & MJPEG"
 
+    config EMBED_CAMERA
+        bool "Build CameraService + MJPEG (esp32-camera)"
+        default y
+        help
+            When disabled, LED/garland still build; esp32-camera is not linked.
+            Keep enabled while debugging camera boards.
+
     choice EMBED_CAMERA_BOARD
         prompt "Camera board pinout"
+        depends on EMBED_CAMERA
         default EMBED_CAMERA_BOARD_FREENOVE_S3
         config EMBED_CAMERA_BOARD_FREENOVE_S3
             bool "FREENOVE ESP32-S3-WROOM CAM"
@@ -9,19 +17,48 @@ menu "Embed Extra — Camera & MJPEG"
             bool "AI-Thinker ESP32-CAM"
     endchoice
 
+    choice EMBED_CAMERA_FRAMESIZE
+        prompt "JPEG frame size"
+        depends on EMBED_CAMERA
+        default EMBED_CAMERA_FRAMESIZE_SVGA
+        config EMBED_CAMERA_FRAMESIZE_QQVGA
+            bool "QQVGA (160x120)"
+        config EMBED_CAMERA_FRAMESIZE_QVGA
+            bool "QVGA (320x240)"
+        config EMBED_CAMERA_FRAMESIZE_VGA
+            bool "VGA (640x480)"
+        config EMBED_CAMERA_FRAMESIZE_SVGA
+            bool "SVGA (800x600)"
+        config EMBED_CAMERA_FRAMESIZE_XGA
+            bool "XGA (1024x768)"
+        config EMBED_CAMERA_FRAMESIZE_HD
+            bool "HD (1280x720)"
+        config EMBED_CAMERA_FRAMESIZE_SXGA
+            bool "SXGA (1280x1024)"
+        config EMBED_CAMERA_FRAMESIZE_UXGA
+            bool "UXGA (1600x1200)"
+        config EMBED_CAMERA_FRAMESIZE_QSXGA
+            bool "QSXGA (2560x1920)"
+        config EMBED_CAMERA_FRAMESIZE_5MP
+            bool "5MP (2592x1944)"
+    endchoice
+
     config EMBED_CAMERA_XCLK_FREQ_HZ
         int "XCLK frequency (Hz)"
+        depends on EMBED_CAMERA
         default 10000000
         help
             Camera XCLK frequency. OV2640 typically works at 10-20 MHz.
 
     config EMBED_CAMERA_JPEG_QUALITY
         int "JPEG quality (1=best, 63=worst)"
+        depends on EMBED_CAMERA
         range 1 63
         default 10
 
     config EMBED_CAMERA_FB_COUNT
         int "Frame buffer count"
+        depends on EMBED_CAMERA
         range 1 4
         default 2
         help
@@ -29,6 +66,7 @@ menu "Embed Extra — Camera & MJPEG"
 
     config EMBED_CAMERA_CAPTURE_INTERVAL_MS
         int "Capture interval (ms)"
+        depends on EMBED_CAMERA
         range 10 1000
         default 50
         help
@@ -36,11 +74,13 @@ menu "Embed Extra — Camera & MJPEG"
 
     config EMBED_MJPEG_PORT
         int "MJPEG HTTP server port"
+        depends on EMBED_CAMERA
         range 1 65535
         default 80
 
     config EMBED_MJPEG_QUEUE_DEPTH
         int "Frame queue depth (frames)"
+        depends on EMBED_CAMERA
         range 1 8
         default 2
         help
@@ -48,6 +88,7 @@ menu "Embed Extra — Camera & MJPEG"
 
     config EMBED_MJPEG_STACK_SIZE
         int "HTTP server task stack size (bytes)"
+        depends on EMBED_CAMERA
         default 8192
 
 endmenu

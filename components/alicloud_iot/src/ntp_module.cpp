@@ -118,7 +118,7 @@ void NtpModule::handleNtpResponse(std::string_view payload)
     int64_t rtt            = deviceRecvTime - deviceSendTime_;
     int64_t serverTime     = serverSendTime + rtt / 2;
 
-    ESP_LOGD(TAG, "deviceSend=%lld srvRecv=%lld srvSend=%lld rtt=%lldms → %lld",
+    ESP_LOGD(TAG, "deviceSend=%lld srvRecv=%lld srvSend=%lld rtt=%lldms -> %lld",
              deviceSendTime, serverRecvTime, serverSendTime, rtt, serverTime);
 
     setSystemTime(serverTime);

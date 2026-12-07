@@ -1,7 +1,8 @@
 #pragma once
 
-#include "embed/string.hpp"
+#include "embed/bytes.hpp"
 #include "embed/message.hpp"
+#include "embed/string.hpp"
 
 #include <cstdint>
 #include <string>
@@ -11,11 +12,12 @@ struct cJSON;
 
 namespace cogitor::iot {
 
+/// RPC request metadata + heap params JSON (payload_ref).
+/// Caller must `params.free()` after dispatch (parse allocates the blob).
 struct RpcRequest {
     embed::string<63> requestId;
     embed::string<63> method;
-    /// Must hold applet config-set payloads (garland nested forms). Truncation → RPC fail.
-    embed::string<1791> params;
+    embed::payload_ref params;
 };
 static_assert(embed::Message<RpcRequest>);
 
@@ -54,7 +56,8 @@ private:
 };
 
 /// Fill `out` from a full RPC request body (`id` / `method` / `params`).
-/// Returns false if the payload is not a JSON object.
+/// On success `out.params` owns a heap blob — caller must free.
+/// Returns false if the payload is not a JSON object (nothing to free).
 [[nodiscard]] bool parseRpcRequest(std::string_view payload, RpcRequest& out);
 
 } // namespace cogitor::iot

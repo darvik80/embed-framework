@@ -1,0 +1,20 @@
+menu "Embed Framework — Payload / event bus"
+
+    config EMBED_PAYLOAD_MAX
+        int "Max downlink blob size (bytes, with PSRAM)"
+        default 4096
+        range 512 16384
+        help
+            Hard cap for one MQTT/CoAP/RPC JSON blob allocated on the heap.
+            Event-loop Messages stay small (payload_ref); this is the only
+            knob for payload size. Oversized frames are dropped.
+
+    config EMBED_PAYLOAD_MAX_NO_PSRAM
+        int "Max downlink blob without PSRAM (bytes)"
+        default 1536
+        range 256 4096
+        help
+            Effective max is min(EMBED_PAYLOAD_MAX, this) when SPIRAM total
+            size is 0, so one RPC cannot exhaust internal DRAM.
+
+endmenu

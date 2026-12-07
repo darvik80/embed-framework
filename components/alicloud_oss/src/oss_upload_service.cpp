@@ -86,7 +86,7 @@ void OssUploadService::onFrameReceived(const CameraFrame& msg, void* ctx)
 
     CameraFrame queued{copy, msg.len, msg.seq, nullptr};
     if (xQueueSend(self->queue_, &queued, 0) != pdTRUE) {
-        free(copy);
+        heap_caps_free(copy);
         ESP_LOGD(TAG, "q full drop seq=%lu", (unsigned long)msg.seq);
     } else {
         ESP_LOGD(TAG, "q seq=%lu", (unsigned long)msg.seq);

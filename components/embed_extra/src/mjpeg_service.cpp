@@ -86,14 +86,12 @@ void MjpegService::stop() {
 void MjpegService::onFrameReceived(const CameraFrame& msg, void* ctx) {
     auto* self = static_cast<MjpegService*>(ctx);
     if (!self->queue_) {
-        if (msg.fb) esp_camera_fb_return(msg.fb);
-        else free(msg.data);
+        releaseCameraFrame(msg);
         return;
     }
     // Single consumer — pass buffer directly to queue without copying
     if (xQueueSend(self->queue_, &msg, 0) != pdTRUE) {
-        if (msg.fb) esp_camera_fb_return(msg.fb);
-        else free(msg.data);
+        releaseCameraFrame(msg);
         ESP_LOGD(TAG, "q full drop seq=%lu", (unsigned long)msg.seq);
     }
 }
@@ -128,8 +126,7 @@ esp_err_t MjpegService::streamHandler(httpd_req_t* req) {
         res = httpd_resp_send_chunk(req, MJPEG_BOUNDARY_STR,
                                     strlen(MJPEG_BOUNDARY_STR));
         if (res != ESP_OK) {
-            if (frame.fb) esp_camera_fb_return(frame.fb);
-            else free(frame.data);
+            releaseCameraFrame(frame);
             break;
         }
 
@@ -137,16 +134,14 @@ esp_err_t MjpegService::streamHandler(httpd_req_t* req) {
         int hlen = snprintf(part_hdr, sizeof(part_hdr), MJPEG_PART_HDR, frame.len);
         res = httpd_resp_send_chunk(req, part_hdr, (size_t)hlen);
         if (res != ESP_OK) {
-            if (frame.fb) esp_camera_fb_return(frame.fb);
-            else free(frame.data);
+            releaseCameraFrame(frame);
             break;
         }
 
         // JPEG payload
         res = httpd_resp_send_chunk(req, reinterpret_cast<const char*>(frame.data),
                                     frame.len);
-        if (frame.fb) esp_camera_fb_return(frame.fb);
-        else free(frame.data);
+        releaseCameraFrame(frame);
 
         if (res != ESP_OK) break;
     }

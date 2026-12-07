@@ -1,13 +1,22 @@
-idf_component_register(
-    SRCS
+# LED/garland always. Camera/MJPEG sources when CONFIG_EMBED_CAMERA (default y).
+# esp32-camera stays in REQUIRES — public camera_service.hpp needs esp_camera.h
+# (also pulled by alicloud_oss). Field builds: set EMBED_CAMERA=n to drop .cpp.
+set(EMBED_EXTRA_SRCS
+    "src/led_strip_service.cpp"
+    "src/led_applet.cpp"
+    "src/garland_applet.cpp"
+    "src/garland_effects.cpp"
+)
+if(CONFIG_EMBED_CAMERA)
+    list(APPEND EMBED_EXTRA_SRCS
         "src/camera_service.cpp"
         "src/mjpeg_service.cpp"
-        "src/led_strip_service.cpp"
-        "src/led_applet.cpp"
-        "src/garland_applet.cpp"
-        "src/garland_effects.cpp"
-    INCLUDE_DIRS
-        "include"
+    )
+endif()
+
+idf_component_register(
+    SRCS ${EMBED_EXTRA_SRCS}
+    INCLUDE_DIRS "include"
     REQUIRES
         embed
         embed_core

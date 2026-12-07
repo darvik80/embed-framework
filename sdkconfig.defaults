@@ -29,7 +29,7 @@ CONFIG_EMBED_THINGSBOARD_USE_TLS=n
 CONFIG_EMBED_THINGSBOARD_PORT=0
 CONFIG_EMBED_THINGSBOARD_TOPIC_SHORT=y
 
-# Applets / transports (menuconfig → Embed Applets) — disable to cut flash/RAM
+# Applets / transports — all on while debugging (opt-in profile; trim for field builds)
 CONFIG_EMBED_APPLET_MQTT=y
 CONFIG_EMBED_APPLET_COAP=y
 CONFIG_COGITOR_IOT_NTP=y
@@ -41,6 +41,8 @@ CONFIG_EMBED_APPLET_GARLAND=y
 CONFIG_EMBED_APPLET_UART=y
 CONFIG_EMBED_APPLET_RPC=y
 CONFIG_EMBED_APPLET_LUA=y
+CONFIG_EMBED_CAMERA=y
+CONFIG_EMBED_CAMERA_FRAMESIZE_SVGA=y
 
 # Cogitor IoT — set token locally in sdkconfig / menuconfig (do not commit secrets)
 CONFIG_EMBED_COGITOR_IOT_PRODUCT_ID="home"
@@ -100,3 +102,15 @@ CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3072
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 # CoAP Observe notifications are dispatched on the default event loop (sys_evt); its 3 KB default overflowed under the Cogitor handlers.
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=8192
+
+# Release-quiet logs: INFO runtime default; strip DEBUG/VERBOSE from binary.
+# Raise CONFIG_LOG_MAXIMUM_LEVEL locally when debugging.
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+CONFIG_LOG_MAXIMUM_LEVEL_INFO=y
+# CONFIG_EMBED_MONITOR_LOG is not set
+
+# Downlink blob cap (PSRAM boards); DRAM-only clamps to NO_PSRAM at runtime.
+CONFIG_EMBED_PAYLOAD_MAX=4096
+CONFIG_EMBED_PAYLOAD_MAX_NO_PSRAM=1536
+CONFIG_EMBED_LUA_MEM_KB=64
+CONFIG_EMBED_LUA_MEM_KB_NO_PSRAM=24

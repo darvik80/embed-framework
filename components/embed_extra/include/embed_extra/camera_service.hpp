@@ -2,6 +2,7 @@
 
 #include "embed/embed.hpp"
 #include "esp_camera.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <cstdint>
@@ -12,28 +13,26 @@ namespace embed {
 
 /// A camera frame distributed via Signal.
 ///
-/// When fb is non-null, the frame uses the camera driver's PSRAM buffer
-/// directly (zero-copy). The consumer MUST call esp_camera_fb_return(fb)
-/// after processing to release the buffer back to the camera driver.
-///
-/// When fb is null, data is a standalone heap buffer that must be free()'d.
+/// Ownership: `data` is a SPIRAM heap buffer (fb is always null on the wire).
+/// Exactly one consumer must call `releaseCameraFrame`.
+/// Multiple Slot subscribers each see the same pointer — do not attach more
+/// than one releasing consumer (OSS/MJPEG both release -> double-free).
 struct CameraFrame {
     uint8_t*     data;  ///< Frame payload pointer
     size_t       len;   ///< Frame byte length
     uint32_t     seq;   ///< Monotonically increasing frame sequence number
-    camera_fb_t* fb;    ///< Camera FB handle for zero-copy return (may be null)
+    camera_fb_t* fb;    ///< Legacy; always null for CameraService emits
 };
 static_assert(embed::Message<CameraFrame>);
 
 /// Release a frame buffer according to ownership rules.
-/// Prefer esp_camera_fb_return when fb is set; otherwise free(data).
 inline void releaseCameraFrame(CameraFrame& frame) {
     if (frame.fb) {
         esp_camera_fb_return(frame.fb);
         frame.fb = nullptr;
         frame.data = nullptr;
     } else if (frame.data) {
-        free(frame.data);
+        heap_caps_free(frame.data);
         frame.data = nullptr;
     }
     frame.len = 0;
@@ -44,16 +43,10 @@ inline void releaseCameraFrame(const CameraFrame& frame) {
     releaseCameraFrame(copy);
 }
 
-/// Service that captures JPEG frames from the ESP32 camera driver
-/// and distributes them to subscribers via Signal<CameraFrame>.
+/// Captures JPEG frames and distributes heap-owned copies via Signal.
 ///
-/// Usage:
-///   auto* cam = registry.createService<CameraService>();
-///   // In another service's start():
-///   slot_.connect(cam->onFrame);
-///
-/// The camera is initialized using Kconfig pin settings (EMBED_CAMERA_BOARD_*).
-/// Frames are captured at CONFIG_EMBED_CAMERA_CAPTURE_INTERVAL_MS intervals.
+/// Camera DMA FB is returned before emit so a dropped Signal never leaks
+/// driver buffers. Capture task is joined on stop() before deinit.
 class CameraService : public Service {
 public:
     CameraService() = default;
@@ -64,8 +57,6 @@ public:
     void start() override;
     void stop() override;
 
-    /// Emitted for each captured frame.
-    /// Subscriber owns the frame buffer and must free() it.
     Signal<CameraFrame> onFrame;
 
 private:

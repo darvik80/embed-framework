@@ -20,11 +20,12 @@ void test_parse_rpc_request_string_id(void)
     TEST_ASSERT_EQUAL_STRING("rpc-req-99", req.requestId.c_str());
     TEST_ASSERT_EQUAL_STRING("set_led", req.method.c_str());
 
-    cogitor::iot::RpcParams params(req.params.c_str());
+    cogitor::iot::RpcParams params(req.params.view());
     int gpio = 0;
     TEST_ASSERT_TRUE(params.get("gpio", gpio));
     TEST_ASSERT_EQUAL_INT(4, gpio);
     TEST_ASSERT_EQUAL_INT(128, params.getInt("brightness", 0));
+    req.params.free();
 }
 
 void test_parse_rpc_request_numeric_id_fallback(void)
@@ -35,8 +36,9 @@ void test_parse_rpc_request_numeric_id_fallback(void)
     TEST_ASSERT_EQUAL_STRING("42", req.requestId.c_str());
     TEST_ASSERT_EQUAL_STRING("reboot", req.method.c_str());
 
-    cogitor::iot::RpcParams params(req.params.c_str());
+    cogitor::iot::RpcParams params(req.params.view());
     TEST_ASSERT_EQUAL_INT(1000, params.getInt("delayMs", 0));
+    req.params.free();
 }
 
 } // extern "C"

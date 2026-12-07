@@ -10,10 +10,9 @@
 
 namespace thingsboard {
 
-/// Shared attribute update pushed by the server (raw JSON payload).
-/// Parse with parseAttributeUpdate(payload).
+/// Shared attribute update pushed by the server (heap blob — slot must free).
 struct AttributeUpdate {
-    embed::string<767> payload;
+    embed::payload_ref payload;
 };
 static_assert(embed::Message<AttributeUpdate>);
 
@@ -21,15 +20,14 @@ static_assert(embed::Message<AttributeUpdate>);
 struct RpcRequest {
     uint32_t requestId = 0;
     embed::string<63> method;
-    embed::string<511> params;
+    embed::payload_ref params;
 };
 static_assert(embed::Message<RpcRequest>);
 
-/// Attribute request/response correlation payload (raw JSON).
-/// Parse with parseAttributeResponse(payload).
+/// Attribute request/response correlation payload.
 struct AttributeResponse {
     uint32_t requestId = 0;
-    embed::string<767> payload;
+    embed::payload_ref payload;
 };
 static_assert(embed::Message<AttributeResponse>);
 
@@ -79,7 +77,7 @@ private:
 
     void subscribeAll();
     void unsubscribeAll();
-    void handleMessage(std::string_view topic, std::string_view payload);
+    void handleMessage(std::string_view topic, embed::payload_ref payload);
 
     uint32_t allocRequestId();
 };

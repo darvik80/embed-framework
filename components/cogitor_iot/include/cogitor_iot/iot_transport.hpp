@@ -82,9 +82,10 @@ struct TransportDisconnected {
 static_assert(embed::Message<TransportDisconnected>);
 
 /// Downlink message from the platform, already mapped to a channel.
+/// `payload` is a heap blob — single Slot (IotService) must free or transfer.
 struct TransportMessage {
     Channel channel = Channel::RpcRequest;
-    embed::string<1920> payload;
+    embed::payload_ref payload;
 };
 static_assert(embed::Message<TransportMessage>);
 

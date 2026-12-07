@@ -2,13 +2,44 @@
 #include "esp_camera.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "sdkconfig.h"
+
 #include <cstring>
 
 static const char* TAG = "camera";
 
 namespace embed {
 
-// ── Pin configuration ─────────────────────────────────────────────────────
+namespace {
+
+framesize_t framesizeFromKconfig()
+{
+#if defined(CONFIG_EMBED_CAMERA_FRAMESIZE_QQVGA)
+    return FRAMESIZE_QQVGA;
+#elif defined(CONFIG_EMBED_CAMERA_FRAMESIZE_QVGA)
+    return FRAMESIZE_QVGA;
+#elif defined(CONFIG_EMBED_CAMERA_FRAMESIZE_VGA)
+    return FRAMESIZE_VGA;
+#elif defined(CONFIG_EMBED_CAMERA_FRAMESIZE_SVGA)
+    return FRAMESIZE_SVGA;
+#elif defined(CONFIG_EMBED_CAMERA_FRAMESIZE_XGA)
+    return FRAMESIZE_XGA;
+#elif defined(CONFIG_EMBED_CAMERA_FRAMESIZE_HD)
+    return FRAMESIZE_HD;
+#elif defined(CONFIG_EMBED_CAMERA_FRAMESIZE_SXGA)
+    return FRAMESIZE_SXGA;
+#elif defined(CONFIG_EMBED_CAMERA_FRAMESIZE_UXGA)
+    return FRAMESIZE_UXGA;
+#elif defined(CONFIG_EMBED_CAMERA_FRAMESIZE_QSXGA)
+    return FRAMESIZE_QSXGA;
+#elif defined(CONFIG_EMBED_CAMERA_FRAMESIZE_5MP)
+    return FRAMESIZE_5MP;
+#else
+    return FRAMESIZE_SVGA;
+#endif
+}
+
+} // namespace
 
 void CameraService::fillCameraConfig(void* cfg_ptr) {
     auto& cfg = *static_cast<camera_config_t*>(cfg_ptr);
@@ -49,19 +80,29 @@ void CameraService::fillCameraConfig(void* cfg_ptr) {
     cfg.pin_pclk     = 22;
 #endif
 
-    cfg.xclk_freq_hz  = 26000000;
+#ifdef CONFIG_EMBED_CAMERA_XCLK_FREQ_HZ
+    cfg.xclk_freq_hz = CONFIG_EMBED_CAMERA_XCLK_FREQ_HZ;
+#else
+    cfg.xclk_freq_hz = 10000000;
+#endif
     cfg.ledc_timer    = LEDC_TIMER_0;
     cfg.ledc_channel  = LEDC_CHANNEL_0;
     cfg.pixel_format  = PIXFORMAT_JPEG;
-    cfg.frame_size    = FRAMESIZE_5MP;
-    cfg.jpeg_quality  = 8;
+    cfg.frame_size    = framesizeFromKconfig();
+#ifdef CONFIG_EMBED_CAMERA_JPEG_QUALITY
+    cfg.jpeg_quality  = CONFIG_EMBED_CAMERA_JPEG_QUALITY;
+#else
+    cfg.jpeg_quality  = 10;
+#endif
+#ifdef CONFIG_EMBED_CAMERA_FB_COUNT
+    cfg.fb_count      = CONFIG_EMBED_CAMERA_FB_COUNT;
+#else
     cfg.fb_count      = 2;
+#endif
     cfg.fb_location   = CAMERA_FB_IN_PSRAM;
     cfg.grab_mode     = CAMERA_GRAB_LATEST;
     cfg.sccb_i2c_port = -1;
 }
-
-// ── Lifecycle ─────────────────────────────────────────────────────────────
 
 void CameraService::start() {
     camera_config_t cfg = {};
@@ -82,15 +123,23 @@ void CameraService::start() {
 void CameraService::stop() {
     running_ = false;
     if (captureTask_) {
-        // Give the task time to notice running_ == false
-        vTaskDelay(pdMS_TO_TICKS(200));
+        for (int i = 0; i < 100; ++i) {
+            const eTaskState st = eTaskGetState(captureTask_);
+            if (st == eDeleted || st == eInvalid) {
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+        const eTaskState st = eTaskGetState(captureTask_);
+        if (st != eDeleted && st != eInvalid) {
+            ESP_LOGW(TAG, "capture join timeout — force delete");
+            vTaskDelete(captureTask_);
+        }
         captureTask_ = nullptr;
     }
     esp_camera_deinit();
     ESP_LOGD(TAG, "stop");
 }
-
-// ── Capture task ──────────────────────────────────────────────────────────
 
 void CameraService::captureTaskFunc(void* arg) {
     auto* self = static_cast<CameraService*>(arg);
@@ -102,10 +151,24 @@ void CameraService::captureTaskFunc(void* arg) {
             continue;
         }
 
-        // Zero-copy: pass PSRAM buffer directly (CAMERA_FB_IN_PSRAM)
-        CameraFrame msg{fb->buf, fb->len, self->seq_++, fb};
+        // Copy out of driver FB so a dropped Signal cannot leak camera buffers.
+        auto* copy = static_cast<uint8_t*>(
+            heap_caps_malloc(fb->len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!copy) {
+            ESP_LOGW(TAG, "SPIRAM copy OOM len=%u", static_cast<unsigned>(fb->len));
+            esp_camera_fb_return(fb);
+            vTaskDelay(pdMS_TO_TICKS(CONFIG_EMBED_CAMERA_CAPTURE_INTERVAL_MS));
+            continue;
+        }
+        std::memcpy(copy, fb->buf, fb->len);
+        const size_t len = fb->len;
+        esp_camera_fb_return(fb);
+
+        CameraFrame msg{copy, len, self->seq_++, nullptr};
         ESP_LOGD(TAG, "frame seq=%lu len=%zu", (unsigned long)msg.seq, msg.len);
-        self->onFrame.emit(msg);
+        if (!self->onFrame.emit(msg)) {
+            heap_caps_free(copy);
+        }
 
         vTaskDelay(pdMS_TO_TICKS(CONFIG_EMBED_CAMERA_CAPTURE_INTERVAL_MS));
     }

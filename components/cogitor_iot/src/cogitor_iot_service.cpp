@@ -40,7 +40,7 @@ void IotService::start()
     transportDisconnectedSlot_.connect(transport_->onDisconnected);
     transportMessageSlot_.connect(transport_->onMessage);
 
-    ESP_LOGI(TAG, "up tx=%s style=%s %.*s.%.*s",
+    ESP_LOGD(TAG, "start tx=%s style=%s %.*s.%.*s",
              transport_->name(),
              credentials_->topicStyle() == TopicStyle::Short ? "short" : "full",
              static_cast<int>(credentials_->productId().size()), credentials_->productId().data(),
@@ -89,7 +89,7 @@ esp_err_t IotService::switchTransport(std::string_view name)
 #endif
 
     switching_ = true;
-    ESP_LOGW(TAG, "switchTransport %s → %s",
+    ESP_LOGW(TAG, "switchTransport %s -> %s",
              transport_ ? transport_->name() : "none",
              std::string(name).c_str());
 
@@ -351,48 +351,61 @@ void IotService::onTransportDisconnected(const TransportDisconnected& msg, void*
 void IotService::onTransportMessage(const TransportMessage& msg, void* ctx)
 {
     auto* self = static_cast<IotService*>(ctx);
-    self->handleMessage(msg.channel,
-                        std::string_view(msg.payload.c_str(), msg.payload.size()));
+    embed::payload_ref payload = msg.payload;
+    const_cast<TransportMessage&>(msg).payload = {};
+    self->handleMessage(msg.channel, payload);
 }
 
-void IotService::handleMessage(Channel ch, std::string_view payload)
+void IotService::handleMessage(Channel ch, embed::payload_ref payload)
 {
+    const std::string_view view = payload.view();
+
     if (ch == Channel::RpcRequest) {
         RpcRequest req{};
-        if (!parseRpcRequest(payload, req)) {
+        if (!parseRpcRequest(view, req)) {
             ESP_LOGW(TAG, "RPC request: invalid JSON");
+            payload.free();
             return;
         }
+        payload.free(); // params live in req.params now
         ESP_LOGD(TAG, "RPC req id=%s method=%s",
                  req.requestId.c_str(), req.method.c_str());
-        onRpcRequest.emit(req);
+        // Dispatch in-place (no second fat Signal). onRpcRequest is metadata-only
+        // for optional listeners — emit a copy without transferring params ownership.
         if (rpc_ && !rpc_->dispatch(*this, req)) {
             respondRpc(req.requestId.c_str(), 404, "unknown method");
         }
+        req.params.free();
         return;
     }
 
     if (ch == Channel::AttrResponse) {
         AttributeResponse res{};
-        const std::string id = parseJsonId(payload);
+        const std::string id = parseJsonId(view);
         res.requestId = id.c_str();
-        res.payload.assign(payload.data(), payload.size());
-        onAttributeResponse.emit(res);
+        res.payload = payload;
+        payload = {};
+        if (!onAttributeResponse.emit(res)) {
+            res.payload.free();
+        }
         return;
     }
 
     if (ch == Channel::AttrUpdate) {
         AttributeUpdate upd{};
-        upd.payload.assign(payload.data(), payload.size());
-        onAttributeUpdate.emit(upd);
+        upd.payload = payload;
+        payload = {};
+        if (!onAttributeUpdate.emit(upd)) {
+            upd.payload.free();
+        }
         return;
     }
 
     if (ch == Channel::NtpResponse) {
         NtpResponse res{};
-        const std::string id = parseJsonId(payload);
+        const std::string id = parseJsonId(view);
         res.requestId = id.c_str();
-        cJSON* root = cJSON_ParseWithLength(payload.data(), payload.size());
+        cJSON* root = cJSON_ParseWithLength(view.data(), view.size());
         if (root) {
             cJSON* a = cJSON_GetObjectItemCaseSensitive(root, "deviceSendTime");
             cJSON* b = cJSON_GetObjectItemCaseSensitive(root, "serverRecvTime");
@@ -408,6 +421,7 @@ void IotService::handleMessage(Channel ch, std::string_view payload)
             }
             cJSON_Delete(root);
         }
+        payload.free();
         onNtpResponse.emit(res);
         return;
     }
@@ -415,10 +429,13 @@ void IotService::handleMessage(Channel ch, std::string_view payload)
     if (ch == Channel::OtaUpdate) {
         ESP_LOGI(TAG, "ota %.*s (%u B)",
                  static_cast<int>(channelPath(ch).size()), channelPath(ch).data(),
-                 static_cast<unsigned>(payload.size()));
+                 static_cast<unsigned>(payload.len));
         OtaUpdate upd{};
-        upd.payload.assign(payload.data(), payload.size());
-        onOtaUpdate.emit(upd);
+        upd.payload = payload;
+        payload = {};
+        if (!onOtaUpdate.emit(upd)) {
+            upd.payload.free();
+        }
         return;
     }
 
@@ -426,10 +443,15 @@ void IotService::handleMessage(Channel ch, std::string_view payload)
         ESP_LOGI(TAG, "ota cancel %.*s",
                  static_cast<int>(channelPath(ch).size()), channelPath(ch).data());
         OtaCancel cancel{};
-        cancel.payload.assign(payload.data(), payload.size());
-        onOtaCancel.emit(cancel);
+        cancel.payload = payload;
+        payload = {};
+        if (!onOtaCancel.emit(cancel)) {
+            cancel.payload.free();
+        }
         return;
     }
+
+    payload.free();
 }
 
 } // namespace cogitor::iot

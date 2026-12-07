@@ -1,4 +1,5 @@
 #include "embed_mqtt/mqtt_service.hpp"
+#include "embed/log_rate.hpp"
 
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
@@ -96,13 +97,13 @@ void MqttService::onWifiConnected(const WifiConnected& /*msg*/, void* ctx) {
         ESP_LOGD(TAG, "wifi up, broker held");
         return;
     }
-    ESP_LOGD(TAG, "wifi up → connect");
+    ESP_LOGD(TAG, "wifi up -> connect");
     self->handle(MqttStartEvent{});
 }
 
 void MqttService::onWifiDisconnected(const WifiDisconnected& /*msg*/, void* ctx) {
     auto* self = static_cast<MqttService*>(ctx);
-    ESP_LOGW(TAG, "wifi down → stop");
+    ESP_LOGW(TAG, "wifi down -> stop");
     self->handle(MqttStopEvent{});
 }
 
@@ -334,14 +335,24 @@ void MqttService::processMqttEvent(int32_t event_id, void* event_data) {
 
     switch (event->event_id) {
     case MQTT_EVENT_CONNECTED:
-        ESP_LOGI(TAG, "up");
+        ESP_LOGD(TAG, "up");
         handle(MqttBrokerConnectedEvent{});
         break;
 
-    case MQTT_EVENT_DISCONNECTED:
-        ESP_LOGW(TAG, "down");
+    case MQTT_EVENT_DISCONNECTED: {
+        static int64_t s_downLastUs = 0;
+        static uint32_t s_downSuppressed = 0;
+        if (logRateAllow(s_downLastUs, s_downSuppressed)) {
+            if (s_downSuppressed > 0) {
+                ESP_LOGW(TAG, "down (+%u)", static_cast<unsigned>(s_downSuppressed));
+                s_downSuppressed = 0;
+            } else {
+                ESP_LOGW(TAG, "down");
+            }
+        }
         handle(MqttBrokerDisconnectedEvent{});
         break;
+    }
 
     case MQTT_EVENT_DATA: {
         MqttMessageReceived msg;
@@ -349,14 +360,18 @@ void MqttService::processMqttEvent(int32_t event_id, void* event_data) {
             msg.topic.assign(event->topic, event->topic_len);
         }
         if (event->data && event->data_len > 0) {
-            msg.payload.assign(event->data, event->data_len);
-            if (static_cast<size_t>(event->data_len) > msg.payload.capacity()) {
-                ESP_LOGW(TAG, "rx truncated %d→%zu %s",
-                         event->data_len, msg.payload.capacity(), msg.topic.c_str());
+            auto blob = bytes::copyOf(event->data, static_cast<size_t>(event->data_len));
+            if (!blob) {
+                ESP_LOGW(TAG, "rx drop %d B %s (oversize or OOM)",
+                         event->data_len, msg.topic.c_str());
+                break;
             }
+            msg.payload = blob.release();
         }
         ESP_LOGD(TAG, "rx %s len=%d", msg.topic.c_str(), event->data_len);
-        onMessage.emit(msg);
+        if (!onMessage.emit(msg)) {
+            msg.payload.free();
+        }
         break;
     }
 
@@ -467,7 +482,7 @@ int MqttService::publishWithAlias(const char* topic, const char* data, int len,
             if (slot.registerAlias) {
                 table.map.reject(slot.alias);
             }
-            ESP_LOGW(TAG, "alias %u refused → full topic",
+            ESP_LOGW(TAG, "alias %u refused -> full topic",
                      static_cast<unsigned>(slot.alias));
         }
     }

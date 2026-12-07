@@ -215,6 +215,10 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
             respond(iot, id, {400, "bad value", {}});
             return;
         }
+        if (cfg.size() > embed::applet::kMaxConfigBytes) {
+            respond(iot, id, {400, "config too large", {}});
+            return;
+        }
         const esp_err_t err = a->setConfig(cfg);
         if (err == ESP_ERR_NOT_SUPPORTED) {
             respond(iot, id, {400, "unknown property", {}});

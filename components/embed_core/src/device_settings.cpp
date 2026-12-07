@@ -238,7 +238,7 @@ bool factoryResetGpioHeld()
     if (!initResetGpio()) {
         return false;
     }
-    ESP_LOGI(TAG, "reset gpio=%d lvl=%d hold=%dms",
+    ESP_LOGD(TAG, "reset gpio=%d lvl=%d hold=%dms",
              kResetGpio, resetGpioLow() ? 0 : 1, kHoldMs);
     if (!resetGpioLow()) {
         return false;
@@ -257,7 +257,7 @@ bool factoryResetGpioHeld()
 
 static void gpioWatchTask(void* /*arg*/)
 {
-    ESP_LOGI(TAG, "BOOT gpio=%d hold=%dms → factory reset",
+    ESP_LOGI(TAG, "BOOT gpio=%d hold=%dms -> factory reset",
              kResetGpio, kHoldMs);
     bool holding = false;
     TickType_t since = 0;
@@ -410,7 +410,7 @@ static void rstBurstClearCb(void* /*arg*/)
     if (was == 0) {
         return;
     }
-    ESP_LOGI(TAG, "rst burst clear was=%lu",
+    ESP_LOGD(TAG, "rst burst clear was=%lu",
              static_cast<unsigned long>(was));
     writeBurstCount(0);
 }
@@ -431,7 +431,7 @@ bool checkRstBurstFactoryReset()
         writeBurstCount(count);
     }
 
-    ESP_LOGI(TAG, "reset=%s burst=%lu/%lu",
+    ESP_LOGD(TAG, "reset=%s burst=%lu/%lu",
              resetReasonName(why),
              static_cast<unsigned long>(count),
              static_cast<unsigned long>(kRstBurstNeed));
@@ -460,7 +460,7 @@ bool checkRstBurstFactoryReset()
         esp_timer_stop(s_rstClearTimer);
         esp_timer_start_once(s_rstClearTimer,
                              static_cast<uint64_t>(kRstBurstClearMs) * 1000ULL);
-        ESP_LOGI(TAG, "rst need +%lu in %lums",
+        ESP_LOGD(TAG, "rst need +%lu in %lums",
                  static_cast<unsigned long>(kRstBurstNeed - count),
                  static_cast<unsigned long>(kRstBurstClearMs));
     }

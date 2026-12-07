@@ -41,10 +41,11 @@ struct StateChanged {
 static_assert(embed::Message<StateChanged>);
 
 /// Notification for an observed resource (RFC 7641). `path` has no leading '/'.
+/// `payload` is a heap blob — single Slot must free or transfer.
 struct Notification {
     embed::string<64> path;
     uint8_t code = 0;               ///< CoAP code: class << 5 | detail
-    embed::string<1920> payload;
+    embed::payload_ref payload;
 };
 static_assert(embed::Message<Notification>);
 

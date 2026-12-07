@@ -77,7 +77,7 @@ void CoapTransport::start()
     stateSlot_.connect(client_->onState);
     notificationSlot_.connect(client_->onNotification);
 
-    ESP_LOGI(TAG, "coaps://%.*s:%u id=%s obs=%u",
+    ESP_LOGD(TAG, "coaps://%.*s:%u id=%s obs=%u",
              static_cast<int>(host.size()), host.data(),
              static_cast<unsigned>(cfg.port), credentials_->username(),
              static_cast<unsigned>(sizeof(kObserves) / sizeof(kObserves[0])));
@@ -186,26 +186,35 @@ void CoapTransport::onClientState(const embed::coap::StateChanged& msg, void* ct
 void CoapTransport::onClientNotification(const embed::coap::Notification& msg, void* ctx)
 {
     auto* self = static_cast<CoapTransport*>(ctx);
+    embed::payload_ref payload = msg.payload;
+    const_cast<embed::coap::Notification&>(msg).payload = {};
+
     Channel ch{};
     if (!classify(std::string_view(msg.path.c_str(), msg.path.size()), ch)) {
         ESP_LOGD(TAG, "ignored notification on %s", msg.path.c_str());
+        payload.free();
         return;
     }
+    const auto view = payload.view();
     // Observe registration ACK from platform is 2.05 + "{}" (or empty). Not a downlink.
-    if (msg.payload.empty() || msg.payload == "{}" || msg.payload == "null") {
+    if (payload.empty() || view == "{}" || view == "null") {
         ESP_LOGD(TAG, "observe ack on %s (%u bytes)", msg.path.c_str(),
-                 static_cast<unsigned>(msg.payload.size()));
+                 static_cast<unsigned>(payload.len));
+        payload.free();
         return;
     }
     // Plain-text CoAP errors that slipped through (legacy / mis-routed paths).
-    if (msg.payload == "not found" || msg.payload == "Not Found") {
+    if (view == "not found" || view == "Not Found") {
         ESP_LOGD(TAG, "ignore not-found on %s", msg.path.c_str());
+        payload.free();
         return;
     }
     TransportMessage out{};
     out.channel = ch;
-    out.payload.assign(msg.payload.c_str(), msg.payload.size());
-    self->onMessage.emit(out);
+    out.payload = payload;
+    if (!self->onMessage.emit(out)) {
+        out.payload.free();
+    }
 }
 
 void CoapTransport::onHeartbeatTimer(void* arg)

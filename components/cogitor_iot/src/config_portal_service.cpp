@@ -396,7 +396,7 @@ esp_err_t handleSave(httpd_req_t* req)
         return httpd_resp_sendstr(req, "save failed");
     }
 
-    ESP_LOGI(TAG, "saved wifi=%s %s.%s @ %s → reboot",
+    ESP_LOGI(TAG, "saved wifi=%s %s.%s @ %s -> reboot",
              wifi.ssid, cogitor.product, cogitor.device, cogitor.host);
     embed::scheduleReboot(1500);
     return redirectRoot(req, "saved=1");
@@ -433,8 +433,16 @@ esp_err_t handleImport(httpd_req_t* req)
 
 esp_err_t handleExport(httpd_req_t* req)
 {
+    // SoftAP is local-only — secrets OK. STA LAN export must not dump token/password.
+    auto* wifi = embed::ServiceRegistry::instance().getService<embed::WifiService>();
+    const bool softAp = wifi && wifi->softApEnabled();
+    const bool includeSecrets = softAp;
+    if (!includeSecrets) {
+        ESP_LOGW(TAG, "STA /credentials.json without secrets (SoftAP for full export)");
+    }
+
     std::string buf(2048, '\0');
-    const esp_err_t err = exportCredentialsJson(buf.data(), buf.size(), true);
+    const esp_err_t err = exportCredentialsJson(buf.data(), buf.size(), includeSecrets);
     if (err != ESP_OK) {
         httpd_resp_set_status(req, "500 Internal Server Error");
         return httpd_resp_sendstr(req, "export failed");

@@ -193,7 +193,7 @@ esp_err_t rollbackFirmware()
         return ESP_ERR_NOT_FOUND;
     }
 
-    ESP_LOGW(TAG, "firmware rollback %s → %s (%s)", run->label, prev->label, other.version);
+    ESP_LOGW(TAG, "firmware rollback %s -> %s (%s)", run->label, prev->label, other.version);
     const esp_err_t err = esp_ota_set_boot_partition(prev);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "set boot partition failed: %s", esp_err_to_name(err));

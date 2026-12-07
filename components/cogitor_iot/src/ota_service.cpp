@@ -134,13 +134,19 @@ void OtaService::verifyTimeout(void* arg)
 void OtaService::onUpdate(const OtaUpdate& msg, void* ctx)
 {
     auto* self = static_cast<OtaService*>(ctx);
-    self->handleUpdate(std::string_view(msg.payload.c_str(), msg.payload.size()));
+    embed::payload_ref payload = msg.payload;
+    const_cast<OtaUpdate&>(msg).payload = {};
+    self->handleUpdate(payload.view());
+    payload.free();
 }
 
 void OtaService::onCancel(const OtaCancel& msg, void* ctx)
 {
     auto* self = static_cast<OtaService*>(ctx);
-    self->handleCancel(std::string_view(msg.payload.c_str(), msg.payload.size()));
+    embed::payload_ref payload = msg.payload;
+    const_cast<OtaCancel&>(msg).payload = {};
+    self->handleCancel(payload.view());
+    payload.free();
 }
 
 bool OtaService::parseFirmware(std::string_view json, Firmware& out)
@@ -279,8 +285,9 @@ bool OtaService::hexEqual(const uint8_t* digest, size_t digestLen, std::string_v
 
 void OtaService::perform(const Firmware& fw)
 {
-    ESP_LOGI(TAG, "ota %s mod=%s size=%d url=%s",
-             fw.version.c_str(), fw.module.c_str(), fw.size, fw.url.c_str());
+    ESP_LOGI(TAG, "ota ver=%s mod=%s size=%d",
+             fw.version.c_str(), fw.module.c_str(), fw.size);
+    ESP_LOGD(TAG, "ota url=%s", fw.url.c_str());
     report(fw.module.c_str(), 0, "Starting OTA download");
 
     const esp_partition_t* part = esp_ota_get_next_update_partition(nullptr);

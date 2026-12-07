@@ -92,7 +92,7 @@ void OtaModule::checkRollbackState(std::function<bool()> diagnosticFn)
 
     ESP_LOGD(TAG, "image pending");
     if (diagnosticFn && diagnosticFn()) {
-        ESP_LOGD(TAG, "diag ok → confirm");
+        ESP_LOGD(TAG, "diag ok -> confirm");
         esp_ota_mark_app_valid_cancel_rollback();
         reportVersion();
     } else {
@@ -414,7 +414,7 @@ void OtaModule::performOtaUpdate(const OtaFirmwareInfo& firmware)
     }
 
     reportProgress(100, "OTA update complete, rebooting");
-    ESP_LOGD(TAG, "ota ok → reboot");
+    ESP_LOGD(TAG, "ota ok -> reboot");
     esp_restart();
 }
 

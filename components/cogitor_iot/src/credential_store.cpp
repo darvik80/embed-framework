@@ -27,7 +27,7 @@ std::optional<CogitorCredentials> loadOrSeedCredentials(
     const bool fromNvs = loadSettings(s) && settingsComplete(s);
 
     if (embed::isConfigPortalRequested() && !fromNvs) {
-        ESP_LOGD(TAG, "portal → skip seed");
+        ESP_LOGD(TAG, "portal -> skip seed");
         return std::nullopt;
     }
 
@@ -91,7 +91,7 @@ std::optional<CogitorCredentials> loadOrSeedCredentials(
         return creds;
     }
     if (!creds->setDtlsPsk(s.dtlsPsk)) {
-        ESP_LOGW(TAG, "psk bad len → coap off");
+        ESP_LOGW(TAG, "psk bad len -> coap off");
     }
     creds->setCoapEndpoint(seedCoapHost.empty() ? std::string_view{s.host} : seedCoapHost,
                            seedCoapPort);

@@ -23,12 +23,10 @@
 #define EMBED_THREAD_SAFE 1
 #endif
 
-// Maximum size of a message payload in bytes.
-// Messages larger than this will fail the Message concept.
-// Increase if your messages (e.g. MetricsCollected, MqttMessageReceived) need more.
+// Maximum size of a Signal Message (control-plane only).
+// Bulk JSON lives in heap blobs (embed::payload_ref), not inline here.
 #ifndef EMBED_MAX_EVENT_DATA_SIZE
-/// Fits MqttMessageReceived (~2 KiB) and RpcRequest with large applet config-set params.
-#define EMBED_MAX_EVENT_DATA_SIZE 2560
+#define EMBED_MAX_EVENT_DATA_SIZE 256
 #endif
 
 // Maximum size of a service object in bytes.
