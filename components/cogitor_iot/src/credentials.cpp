@@ -69,7 +69,7 @@ constexpr size_t kPassMax = 256;
 constexpr size_t kTokenMax = 256;
 constexpr size_t kUriMax = 196;
 
-const char* TAG = "CogitorCreds";
+const char* TAG = "iot.cred";
 
 std::string makeUri(std::string_view host, bool useTls, uint16_t port)
 {

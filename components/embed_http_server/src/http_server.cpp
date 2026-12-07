@@ -4,7 +4,7 @@
 
 namespace embed {
 
-static constexpr char TAG[] = "HttpServer";
+static constexpr char TAG[] = "http.srv";
 
 esp_err_t HttpServer::start(const httpd_config_t& cfg)
 {

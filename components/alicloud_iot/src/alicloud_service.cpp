@@ -2,7 +2,7 @@
 #include "embed/registry.hpp"
 #include "esp_log.h"
 
-static const char* TAG = "AlicloudService";
+static const char* TAG = "ali";
 
 namespace alicloud::iot {
 
@@ -15,7 +15,7 @@ void AlicloudService::start()
         return;
     }
 
-    ESP_LOGI(TAG, "Creating Alink modules");
+    ESP_LOGD(TAG, "Creating Alink modules");
 
     things_        = std::make_unique<ThingsModule>(*mqtt_, productKey_, deviceName_);
     ota_           = std::make_unique<OtaModule>(*mqtt_, productKey_, deviceName_, "1.0.0");
@@ -30,7 +30,7 @@ void AlicloudService::start()
     mqttDisconnectedSlot_.connect(mqtt_->onDisconnected);
     mqttMessageSlot_.connect(mqtt_->onMessage);
 
-    ESP_LOGI(TAG, "Started — waiting for MQTT connection");
+    ESP_LOGD(TAG, "Started — waiting for MQTT connection");
 }
 
 void AlicloudService::stop()
@@ -50,13 +50,13 @@ void AlicloudService::stop()
     networkStatus_.reset();
 
     mqtt_ = nullptr;
-    ESP_LOGI(TAG, "Stopped");
+    ESP_LOGD(TAG, "Stopped");
 }
 
 void AlicloudService::onMqttConnected(const embed::MqttConnected& /*msg*/, void* ctx)
 {
     auto* self = static_cast<AlicloudService*>(ctx);
-    ESP_LOGI(TAG, "MQTT connected, subscribing all Alink modules");
+    ESP_LOGD(TAG, "up → subscribe modules");
     self->notifyConnected();
 }
 

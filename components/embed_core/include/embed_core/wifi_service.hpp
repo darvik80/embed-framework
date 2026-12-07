@@ -131,16 +131,16 @@ public:
     // ── State transition handlers ──────────────────────────────────────
 
     void onStateChanged(const TransitionTo<WifiScanningState>&) {
-        ESP_LOGI("WifiSM", "[%s] -> Scanning", currentStateName());
+        ESP_LOGD("wifi.sm", "scanning");
     }
 
     void onStateChanged(const TransitionTo<WifiConnectingState>&) {
-        ESP_LOGI("WifiSM", "[%s] -> Connecting", currentStateName());
+        ESP_LOGD("wifi.sm", "connecting");
     }
 
     void onStateChanged(const TransitionTo<WifiConnectedState>&) {
         retryCount_ = 0;
-        ESP_LOGI("WifiSM", "[%s] -> Connected", currentStateName());
+        ESP_LOGD("wifi.sm", "connected");
         WifiConnected msg{};
         esp_netif_ip_info_t ipInfo{};
         esp_netif_t* netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
@@ -152,26 +152,26 @@ public:
 
     void onStateChanged(const TransitionTo<WifiDisconnectedState>&) {
         retryCount_++;
-        ESP_LOGI("WifiSM", "[%s] -> Disconnected (retry %d/%d)",
-                 currentStateName(), retryCount_, CONFIG_EMBED_WIFI_MAX_RETRY);
+        ESP_LOGD("wifi.sm", "disconnected retry=%d/%d",
+                 retryCount_, CONFIG_EMBED_WIFI_MAX_RETRY);
         if (std::holds_alternative<WifiConnectedState*>(getPrevState())) {
             onDisconnected.emit(WifiDisconnected{});
         }
     }
 
     void onStateChanged(const TransitionTo<WifiErrorState>&) {
-        ESP_LOGI("WifiSM", "[%s] -> Error", currentStateName());
+        ESP_LOGD("wifi.sm", "error");
         if (std::holds_alternative<WifiConnectedState*>(getPrevState())) {
             onDisconnected.emit(WifiDisconnected{});
         }
     }
 
     void onStateChanged(const TransitionTo<WifiIdleState>&) {
-        ESP_LOGI("WifiSM", "[%s] -> Idle", currentStateName());
+        ESP_LOGD("wifi.sm", "idle");
     }
 
     void onStateChanged(const Nothing&) {
-        ESP_LOGD("WifiSM", "[%s] no transition", currentStateName());
+        ESP_LOGD("wifi.sm", "noop");
     }
 
     /// Get current state name for logging.

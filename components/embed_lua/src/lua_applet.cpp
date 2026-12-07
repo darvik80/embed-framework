@@ -23,7 +23,7 @@ extern "C" {
 
 namespace embed {
 
-static constexpr char TAG[] = "LuaApplet";
+static constexpr char TAG[] = "lua";
 static constexpr char kNvsNs[] = "applets";
 static constexpr char kNvsKey[] = "lua_cfg";
 
@@ -179,7 +179,7 @@ void LuaApplet::runTask()
         return;
     }
 
-    ESP_LOGI(TAG, "script running");
+    ESP_LOGD(TAG, "run");
     while (state_ == applet::State::Running) {
         (void)embed::lua::pollEvent(L_, pdMS_TO_TICKS(200));
     }
@@ -264,7 +264,7 @@ esp_err_t LuaApplet::stop()
         vTaskDelay(pdMS_TO_TICKS(20));
     }
     closeVm();
-    ESP_LOGI(TAG, "stopped");
+    ESP_LOGD(TAG, "stop");
     return ESP_OK;
 }
 

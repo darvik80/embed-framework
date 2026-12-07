@@ -15,7 +15,7 @@
 
 namespace embed {
 
-static constexpr char TAG[] = "LedApplet";
+static constexpr char TAG[] = "led.app";
 
 namespace {
 
@@ -208,7 +208,7 @@ esp_err_t LedApplet::start()
     }
     registerRpc();
     state_ = applet::State::Running;
-    ESP_LOGI(TAG, "started (owns strip attach/detach RPC)");
+    ESP_LOGD(TAG, "start (strip rpc)");
     return ESP_OK;
 }
 
@@ -219,7 +219,7 @@ esp_err_t LedApplet::stop()
     }
     unregisterRpc();
     state_ = applet::State::Stopped;
-    ESP_LOGI(TAG, "stopped (strips detached)");
+    ESP_LOGD(TAG, "stop (detach)");
     return ESP_OK;
 }
 

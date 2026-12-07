@@ -5,7 +5,7 @@
 
 namespace embed {
 
-static constexpr char TAG[] = "HttpClient";
+static constexpr char TAG[] = "http";
 
 esp_err_t HttpClient::openGet(const GetConfig& cfg)
 {

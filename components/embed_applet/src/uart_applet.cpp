@@ -13,7 +13,7 @@
 
 namespace embed::applet {
 
-static constexpr char TAG[] = "UartApplet";
+static constexpr char TAG[] = "uart";
 static constexpr uint32_t kPollUs = 10 * 1000; // 10 ms
 static constexpr uint32_t kRebootDelayMs = 100;
 
@@ -132,7 +132,7 @@ esp_err_t UartApplet::start()
     }
 
     state_ = State::Running;
-    ESP_LOGI(TAG, "console on UART%d @ %d", static_cast<int>(kPort), kBaud);
+    ESP_LOGD(TAG, "console on UART%d @ %d", static_cast<int>(kPort), kBaud);
     return ESP_OK;
 }
 

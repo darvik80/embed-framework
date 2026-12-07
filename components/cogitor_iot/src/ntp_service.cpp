@@ -9,7 +9,7 @@
 
 namespace cogitor::iot {
 
-static const char* TAG = "Ntp";
+static const char* TAG = "ntp";
 static constexpr int64_t kResyncIntervalUs = 10 * 60 * 1000 * 1000LL; // 10 min
 
 static int64_t epochMs()
@@ -40,7 +40,7 @@ void NtpService::start()
     };
     esp_timer_create(&args, &resyncTimer_);
 
-    ESP_LOGI(TAG, "Started — will sync time on MQTT connect");
+    ESP_LOGD(TAG, "start (sync on connect)");
 }
 
 void NtpService::stop()
@@ -85,7 +85,7 @@ void NtpService::onNtpResponse(const NtpResponse& res, void* ctx)
 
     // CoAP may omit/echo id differently — accept empty id while one request pending.
     if (!res.requestId.empty() && self->pendingRequestId_ != res.requestId.c_str()) {
-        ESP_LOGW(TAG, "NTP response id=%s != pending=%s — ignoring",
+        ESP_LOGW(TAG, "rsp id=%s != pending=%s",
                  res.requestId.c_str(),
                  self->pendingRequestId_.c_str());
         return;
@@ -96,20 +96,20 @@ void NtpService::onNtpResponse(const NtpResponse& res, void* ctx)
     if (res.deviceSendTime > 0) {
         rtt = deviceRecvTime - res.deviceSendTime;
         if (rtt < 0 || rtt > 30000) {
-            ESP_LOGW(TAG, "NTP RTT out of range: %lld ms", static_cast<long long>(rtt));
+            ESP_LOGW(TAG, "rtt bad %lld ms", static_cast<long long>(rtt));
             return;
         }
     }
 
     // serverTime ≈ serverSendTime + RTT/2 (RTT=0 when only serverTime provided)
     if (res.serverSendTime <= 0) {
-        ESP_LOGW(TAG, "NTP response missing serverSendTime");
+        ESP_LOGW(TAG, "no serverSendTime");
         return;
     }
     const int64_t serverTime = res.serverSendTime + rtt / 2;
     const int64_t offset = serverTime - deviceRecvTime;
 
-    ESP_LOGI(TAG, "NTP sync: rtt=%lld offset=%lld serverTime=%lld",
+    ESP_LOGD(TAG, "sync rtt=%lld off=%lld srv=%lld",
              static_cast<long long>(rtt),
              static_cast<long long>(offset),
              static_cast<long long>(serverTime));
@@ -121,7 +121,7 @@ void NtpService::resyncCallback(void* arg)
 {
     auto* self = static_cast<NtpService*>(arg);
     if (self->iot_ && self->enabled_) {
-        ESP_LOGD(TAG, "Periodic NTP resync");
+        ESP_LOGD(TAG, "resync");
         self->sendRequest();
     }
 }
@@ -132,10 +132,10 @@ void NtpService::sendRequest()
     const int64_t sendTime = epochMs();
     const int msgId = iot_->requestNtp(pendingRequestId_, sendTime, 1);
     if (msgId < 0) {
-        ESP_LOGW(TAG, "Failed to send NTP request");
+        ESP_LOGW(TAG, "req send fail");
         return;
     }
-    ESP_LOGI(TAG, "NTP request sent id=%s msg_id=%d",
+    ESP_LOGD(TAG, "req id=%s mid=%d",
              pendingRequestId_.c_str(), msgId);
 
     // Schedule next resync
@@ -158,7 +158,7 @@ void NtpService::applyOffset(int64_t offset)
         tv.tv_sec = static_cast<time_t>(correctedUs / 1000000);
         tv.tv_usec = static_cast<suseconds_t>((correctedUs % 1000000 + 1000000) % 1000000);
         if (settimeofday(&tv, nullptr) == 0) {
-            ESP_LOGI(TAG, "System clock adjusted by %lld ms", static_cast<long long>(offset));
+            ESP_LOGD(TAG, "clock %+lld ms", static_cast<long long>(offset));
         } else {
             ESP_LOGW(TAG, "settimeofday failed");
         }

@@ -240,36 +240,36 @@ void alicloud_oss_log_list_result(const alicloud_oss_list_result_t *result, cons
         return;
     }
 
-    ESP_LOGI(tag, "========== Object List ==========");
-    ESP_LOGI(tag, "Bucket: %s", result->bucket_name ? result->bucket_name : "N/A");
-    ESP_LOGI(tag, "Prefix: %s", result->prefix && result->prefix[0] ? result->prefix : "(root)");
+    ESP_LOGD(tag, "========== Object List ==========");
+    ESP_LOGD(tag, "Bucket: %s", result->bucket_name ? result->bucket_name : "N/A");
+    ESP_LOGD(tag, "Prefix: %s", result->prefix && result->prefix[0] ? result->prefix : "(root)");
     
     if (result->object_count > 0) {
-        ESP_LOGI(tag, "\nObjects:");
+        ESP_LOGD(tag, "\nObjects:");
         for (size_t i = 0; i < result->object_count; i++) {
             const alicloud_oss_object_t *obj = &result->objects[i];
             char size_str[32];
             alicloud_oss_format_size(obj->size, size_str, sizeof(size_str));
             
-            ESP_LOGI(tag, "[%zu] %s (%s)", i + 1, obj->key ? obj->key : "N/A", size_str);
+            ESP_LOGD(tag, "[%zu] %s (%s)", i + 1, obj->key ? obj->key : "N/A", size_str);
             if (obj->last_modified) {
-                ESP_LOGI(tag, "    Modified: %s", obj->last_modified);
+                ESP_LOGD(tag, "    Modified: %s", obj->last_modified);
             }
         }
     }
     
     if (result->directory_count > 0) {
-        ESP_LOGI(tag, "\nDirectories: %zu", result->directory_count);
+        ESP_LOGD(tag, "\nDirectories: %zu", result->directory_count);
         for (size_t i = 0; i < result->directory_count; i++) {
-            ESP_LOGI(tag, "[DIR] %s", result->directories[i]);
+            ESP_LOGD(tag, "[DIR] %s", result->directories[i]);
         }
     }
     
-    ESP_LOGI(tag, "\nTotal: %zu objects, %zu directories", result->object_count, result->directory_count);
+    ESP_LOGD(tag, "\nTotal: %zu objects, %zu directories", result->object_count, result->directory_count);
     if (result->is_truncated) {
-        ESP_LOGI(tag, "More results available (truncated), next marker: %s", result->next_marker);
+        ESP_LOGD(tag, "More results available (truncated), next marker: %s", result->next_marker);
     }
-    ESP_LOGI(tag, "==================================");
+    ESP_LOGD(tag, "==================================");
 }
 
 void alicloud_oss_log_error(const alicloud_oss_error_t *error, const char *tag) {

@@ -15,7 +15,7 @@
 
 namespace cogitor::iot {
 
-static constexpr char TAG[] = "DeviceRpc";
+static constexpr char TAG[] = "dev.rpc";
 
 namespace {
 
@@ -163,7 +163,7 @@ void registerDeviceRpc(IotService& iot)
     rpc.add("export_credentials", kExportCreds, onExportCredentials, nullptr,
             "Export credentials JSON (secrets=true includes token)");
 
-    ESP_LOGI(TAG, "device RPC registered (%u + rpc-list)", rpc.count());
+    ESP_LOGD(TAG, "device RPC registered (%u + rpc-list)", rpc.count());
 }
 
 } // namespace cogitor::iot

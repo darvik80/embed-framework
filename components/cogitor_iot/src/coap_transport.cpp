@@ -12,7 +12,7 @@ namespace cogitor::iot {
 
 namespace {
 
-const char* TAG = "CoapTransport";
+const char* TAG = "coap.tx";
 
 constexpr uint16_t kJsonContentFormat = 50;   // application/json (spec §4.1)
 constexpr time_t kMinSyncedEpoch = 1704067200; // 2024-01-01: earlier means clock not synced
@@ -77,7 +77,7 @@ void CoapTransport::start()
     stateSlot_.connect(client_->onState);
     notificationSlot_.connect(client_->onNotification);
 
-    ESP_LOGI(TAG, "CoAP endpoint coaps://%.*s:%u identity=%s observes=%u",
+    ESP_LOGI(TAG, "coaps://%.*s:%u id=%s obs=%u",
              static_cast<int>(host.size()), host.data(),
              static_cast<unsigned>(cfg.port), credentials_->username(),
              static_cast<unsigned>(sizeof(kObserves) / sizeof(kObserves[0])));

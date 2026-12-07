@@ -18,7 +18,7 @@
 
 namespace embed {
 
-static const char* TAG = "MetricsService";
+static const char* TAG = "metrics";
 
 MetricsService::~MetricsService() {
     stop();
@@ -26,7 +26,7 @@ MetricsService::~MetricsService() {
 
 void MetricsService::start() {
     intervalMs_ = CONFIG_EMBED_METRICS_INTERVAL_MS;
-    ESP_LOGI(TAG, "Starting MetricsService (interval=%lums)",
+    ESP_LOGD(TAG, "Starting MetricsService (interval=%lums)",
              static_cast<unsigned long>(intervalMs_));
 
     bootTimeUs_ = esp_timer_get_time();
@@ -73,13 +73,13 @@ void MetricsService::restartTimer() {
 void MetricsService::setIntervalMs(uint32_t intervalMs) {
     intervalMs_ = intervalMs < 1000 ? 1000 : intervalMs;
     restartTimer();
-    ESP_LOGI(TAG, "interval=%lums", static_cast<unsigned long>(intervalMs_));
+    ESP_LOGD(TAG, "interval=%lums", static_cast<unsigned long>(intervalMs_));
 }
 
 void MetricsService::setCollectEnabled(bool on) {
     collectEnabled_ = on;
     restartTimer();
-    ESP_LOGI(TAG, "collect=%d", on ? 1 : 0);
+    ESP_LOGD(TAG, "collect=%d", on ? 1 : 0);
 }
 
 bool MetricsService::registerCustomMetric(const char* name, CustomMetricCallback cb, void* ctx) {
@@ -105,7 +105,7 @@ bool MetricsService::registerCustomMetric(const char* name, CustomMetricCallback
     entry.context = ctx;
     customMetricsCount_++;
 
-    ESP_LOGI(TAG, "Registered custom metric '%s' [%d/%d]",
+    ESP_LOGD(TAG, "Registered custom metric '%s' [%d/%d]",
              name, customMetricsCount_, EMBED_MAX_CUSTOM_METRICS);
     return true;
 }

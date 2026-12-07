@@ -15,7 +15,7 @@
 #include "esp_tls.h"
 #include "esp_log.h"
 
-static const char* TAG = "http_client";
+static const char* TAG = "http.cli";
 
 // ============================================================================
 // Internal Helper Functions
@@ -113,7 +113,7 @@ static esp_err_t connect_to_host_tls(http_client_t* client, const char* host, in
 #ifdef CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
         // Use ESP-IDF certificate bundle (Mozilla root CA certificates)
         tls_cfg.crt_bundle_attach = esp_crt_bundle_attach;
-        ESP_LOGI(TAG, "Using certificate bundle for TLS verification");
+        ESP_LOGD(TAG, "Using certificate bundle for TLS verification");
 #else
         ESP_LOGW(TAG, "Certificate bundle not enabled, skipping cert verification");
         tls_cfg.skip_common_name = true;
@@ -518,7 +518,7 @@ esp_err_t http_client_open(http_client_t* client, const url_t* url) {
         client->is_https = true;
         client->socket_fd = -1; // Not using raw socket
         
-        ESP_LOGI(TAG, "HTTPS connection established to %s:%d", host, port);
+        ESP_LOGD(TAG, "HTTPS connection established to %s:%d", host, port);
     } else {
         // HTTP connection
         int sock_fd;
@@ -532,7 +532,7 @@ esp_err_t http_client_open(http_client_t* client, const url_t* url) {
         client->is_https = false;
         client->tls_handle = nullptr;
         
-        ESP_LOGI(TAG, "HTTP connection established to %s:%d", host, port);
+        ESP_LOGD(TAG, "HTTP connection established to %s:%d", host, port);
     }
     
     client->is_connected = true;
@@ -768,7 +768,7 @@ esp_err_t http_client_recv_headers(http_client_t* client, http_response_t* respo
     }
     
     response->status_code = status_code;
-    ESP_LOGI(TAG, "Response status: %d", status_code);
+    ESP_LOGD(TAG, "Response status: %d", status_code);
     
     // Read headers
     while (true) {
@@ -844,7 +844,7 @@ esp_err_t http_client_close(http_client_t* client) {
         esp_tls_t* tls = (esp_tls_t*)client->tls_handle;
         esp_tls_conn_destroy(tls);
         client->tls_handle = nullptr;
-        ESP_LOGI(TAG, "TLS connection closed");
+        ESP_LOGD(TAG, "TLS connection closed");
     }
     
     if (client->socket_fd >= 0) {

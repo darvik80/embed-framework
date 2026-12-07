@@ -3,7 +3,7 @@
 #include "esp_log.h"
 #include "cJSON.h"
 
-static const char* TAG = "Tags";
+static const char* TAG = "ali.tags";
 
 namespace alicloud::iot {
 
@@ -22,7 +22,7 @@ bool DeviceTagsModule::subscribeTopics()
     if (subscribe(buildTopic("thing/deviceinfo/delete_reply")) < 0) return false;
 
     subscribed_ = true;
-    ESP_LOGI(TAG, "Subscribed to DeviceTags topics");
+    ESP_LOGD(TAG, "Subscribed to DeviceTags topics");
     return true;
 }
 
@@ -75,7 +75,7 @@ bool DeviceTagsModule::submitTags(const std::vector<DeviceTag>& tags)
     free(jsonStr);
 
     if (id < 0) { ESP_LOGE(TAG, "Failed to submit tags"); return false; }
-    ESP_LOGI(TAG, "Submitted %zu tags, msg_id=%d", tags.size(), id);
+    ESP_LOGD(TAG, "Submitted %zu tags, msg_id=%d", tags.size(), id);
     return true;
 }
 
@@ -109,7 +109,7 @@ bool DeviceTagsModule::queryTags(const std::vector<std::string>& attrKeys)
     free(jsonStr);
 
     if (id < 0) { ESP_LOGE(TAG, "Failed to query tags"); return false; }
-    ESP_LOGI(TAG, "Queried %zu tag keys, msg_id=%d", attrKeys.size(), id);
+    ESP_LOGD(TAG, "Queried %zu tag keys, msg_id=%d", attrKeys.size(), id);
     return true;
 }
 
@@ -148,7 +148,7 @@ bool DeviceTagsModule::deleteTags(const std::vector<std::string>& attrKeys)
     free(jsonStr);
 
     if (id < 0) { ESP_LOGE(TAG, "Failed to delete tags"); return false; }
-    ESP_LOGI(TAG, "Deleted %zu tags, msg_id=%d", attrKeys.size(), id);
+    ESP_LOGD(TAG, "Deleted %zu tags, msg_id=%d", attrKeys.size(), id);
     return true;
 }
 
@@ -171,7 +171,7 @@ void DeviceTagsModule::handleTagUpdateReply(std::string_view payload)
     cJSON* codeItem = cJSON_GetObjectItem(root, "code");
     int code = (codeItem && cJSON_IsNumber(codeItem)) ? codeItem->valueint : -1;
     cJSON_Delete(root);
-    if (code == 200) ESP_LOGI(TAG, "Tag update successful");
+    if (code == 200) ESP_LOGD(TAG, "Tag update successful");
     else             ESP_LOGE(TAG, "Tag update failed, code=%d", code);
 }
 
@@ -206,7 +206,7 @@ void DeviceTagsModule::handleTagQueryReply(std::string_view payload)
     cJSON_Delete(root);
 
     if (tagQueryCb_) tagQueryCb_(tags, msgId);
-    ESP_LOGI(TAG, "Received %zu tags", tags.size());
+    ESP_LOGD(TAG, "Received %zu tags", tags.size());
 }
 
 void DeviceTagsModule::handleTagDeleteReply(std::string_view payload)
@@ -216,7 +216,7 @@ void DeviceTagsModule::handleTagDeleteReply(std::string_view payload)
     cJSON* codeItem = cJSON_GetObjectItem(root, "code");
     int code = (codeItem && cJSON_IsNumber(codeItem)) ? codeItem->valueint : -1;
     cJSON_Delete(root);
-    if (code == 200) ESP_LOGI(TAG, "Tag delete successful");
+    if (code == 200) ESP_LOGD(TAG, "Tag delete successful");
     else             ESP_LOGE(TAG, "Tag delete failed, code=%d", code);
 }
 

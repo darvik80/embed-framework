@@ -5,7 +5,7 @@
 #include <cstring>
 #include <cstdio>
 
-static const char* TAG = "MjpegService";
+static const char* TAG = "mjpeg";
 
 #define MJPEG_BOUNDARY     "EMBEDFRAME"
 #define MJPEG_CONTENT_TYPE "multipart/x-mixed-replace;boundary=" MJPEG_BOUNDARY
@@ -58,7 +58,7 @@ void MjpegService::start() {
     };
     http_.registerUri(stream_uri);
 
-    ESP_LOGI(TAG, "MJPEG server started on port %d — http://<ip>/stream",
+    ESP_LOGI(TAG, "up :%d /stream",
              CONFIG_EMBED_MJPEG_PORT);
 }
 
@@ -78,7 +78,7 @@ void MjpegService::stop() {
         queue_ = nullptr;
     }
 
-    ESP_LOGI(TAG, "MJPEG server stopped");
+    ESP_LOGD(TAG, "MJPEG server stopped");
 }
 
 // ── Slot callback (EventLoop task context) ────────────────────────────────
@@ -153,7 +153,7 @@ esp_err_t MjpegService::streamHandler(httpd_req_t* req) {
 
     // Terminate chunked response
     httpd_resp_send_chunk(req, nullptr, 0);
-    ESP_LOGI(TAG, "Client disconnected");
+    ESP_LOGD(TAG, "Client disconnected");
     return res;
 }
 

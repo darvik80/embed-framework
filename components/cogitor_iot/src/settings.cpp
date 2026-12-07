@@ -11,7 +11,7 @@
 
 namespace cogitor::iot {
 
-static const char* TAG = "CogitorSettings";
+static const char* TAG = "iot.cfg";
 
 namespace {
 
@@ -209,7 +209,7 @@ esp_err_t backupDeviceSettings()
         err = saveTo(kBakNs, c);
     }
     if (err == ESP_OK) {
-        ESP_LOGI(TAG, "backup ssid=%s %s.%s @ %s",
+        ESP_LOGD(TAG, "backup ssid=%s %s.%s @ %s",
                  haveW ? w.ssid : "-",
                  haveC ? c.product : "-",
                  haveC ? c.device : "-",
@@ -252,7 +252,7 @@ esp_err_t restoreDeviceSettingsBackup()
         err = embed::setConfigPortalRequested(false);
     }
     if (err == ESP_OK) {
-        ESP_LOGI(TAG, "restored ssid=%s %s.%s @ %s",
+        ESP_LOGI(TAG, "restore ssid=%s %s.%s @ %s",
                  haveW ? bakW.ssid : "-",
                  haveC ? bakC.product : "-",
                  haveC ? bakC.device : "-",
@@ -323,7 +323,7 @@ esp_err_t importCredentialsJson(const char* json)
         err = embed::setConfigPortalRequested(false);
     }
     if (err == ESP_OK) {
-        ESP_LOGI(TAG, "imported wifi=%s cogitor=%s.%s @ %s",
+        ESP_LOGI(TAG, "import wifi=%s %s.%s @ %s",
                  wifi.ssid, cogitor.product, cogitor.device, cogitor.host);
     }
     return err;

@@ -5,7 +5,7 @@
 
 namespace cogitor::iot {
 
-static const char* TAG = "Metrics";
+static const char* TAG = "metrics";
 
 void MetricsTelemetryBridge::start()
 {
@@ -23,7 +23,7 @@ void MetricsTelemetryBridge::start()
     }
 
     metricsSlot_.connect(metrics->onMetricsCollected);
-    ESP_LOGI(TAG, "Bridging MetricsService → Cogitor IoT telemetry");
+    ESP_LOGD(TAG, "Bridging MetricsService → Cogitor IoT telemetry");
 }
 
 void MetricsTelemetryBridge::stop()

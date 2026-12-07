@@ -21,7 +21,7 @@
 
 namespace cogitor::iot {
 
-static const char* TAG = "CogitorIot";
+static const char* TAG = "iot";
 
 IotService::IotService(const CogitorCredentials& credentials,
                        std::unique_ptr<IotTransport> transport)
@@ -40,7 +40,7 @@ void IotService::start()
     transportDisconnectedSlot_.connect(transport_->onDisconnected);
     transportMessageSlot_.connect(transport_->onMessage);
 
-    ESP_LOGI(TAG, "Started (transport=%s style=%s product=%.*s device=%.*s)",
+    ESP_LOGI(TAG, "up tx=%s style=%s %.*s.%.*s",
              transport_->name(),
              credentials_->topicStyle() == TopicStyle::Short ? "short" : "full",
              static_cast<int>(credentials_->productId().size()), credentials_->productId().data(),
@@ -57,7 +57,7 @@ void IotService::stop()
     transportConnectedSlot_.disconnect();
     transportDisconnectedSlot_.disconnect();
     transportMessageSlot_.disconnect();
-    ESP_LOGI(TAG, "Stopped");
+    ESP_LOGD(TAG, "Stopped");
 }
 
 esp_err_t IotService::switchTransport(std::string_view name)
@@ -333,7 +333,7 @@ int IotService::publishLogs(std::string_view json, int qos)
 void IotService::onTransportConnected(const TransportConnected& msg, void* ctx)
 {
     auto* self = static_cast<IotService*>(ctx);
-    ESP_LOGI(TAG, "%s session up (%s)", self->transport_->name(), msg.endpoint.c_str());
+    ESP_LOGI(TAG, "%s up %s", self->transport_->name(), msg.endpoint.c_str());
     IotConnected out{};
     out.endpoint = msg.endpoint.c_str();
     self->onConnected.emit(out);
@@ -413,7 +413,7 @@ void IotService::handleMessage(Channel ch, std::string_view payload)
     }
 
     if (ch == Channel::OtaUpdate) {
-        ESP_LOGI(TAG, "OTA update on %.*s (%u bytes)",
+        ESP_LOGI(TAG, "ota %.*s (%u B)",
                  static_cast<int>(channelPath(ch).size()), channelPath(ch).data(),
                  static_cast<unsigned>(payload.size()));
         OtaUpdate upd{};
@@ -423,7 +423,7 @@ void IotService::handleMessage(Channel ch, std::string_view payload)
     }
 
     if (ch == Channel::OtaCancel) {
-        ESP_LOGI(TAG, "OTA cancel on %.*s",
+        ESP_LOGI(TAG, "ota cancel %.*s",
                  static_cast<int>(channelPath(ch).size()), channelPath(ch).data());
         OtaCancel cancel{};
         cancel.payload.assign(payload.data(), payload.size());

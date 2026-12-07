@@ -8,7 +8,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-static const char* TAG = "OSS_CLIENT";
+static const char* TAG = "oss.cli";
 static const char* ENDPOINT_TEMPLATE = "%s.oss-%s.aliyuncs.com";
 
 esp_err_t alicloud_oss_create(alicloud_oss_config_t* config, alicloud_oss_handler_t* handler) {

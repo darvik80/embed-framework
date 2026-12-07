@@ -2,7 +2,7 @@
 
 ESP32-S3 firmware framework on **ESP-IDF ≥ 5.5** (C++20, `-fno-exceptions`). It separates **always-on services** from an **applet** operator façade so field devices can be configured and diagnosed over Cogitor IoT without turning the cloud UI into a second firmware stack.
 
-**Current line: 1.2.x** — applets over existing services; dual transport (MQTT / CoAP); SPIFFS console storage; optional Lua one-script applet.
+**Current line: 1.2.1** — applets over existing services; dual transport (MQTT / CoAP); SPIFFS console storage; optional Lua one-script applet. Quieter default logs (noise at DEBUG).
 
 | Document | Contents |
 |----------|----------|

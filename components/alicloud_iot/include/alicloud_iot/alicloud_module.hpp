@@ -36,7 +36,7 @@ public:
 
     /// Called by AlicloudService when MQTT connects. Subscribes to topics.
     virtual void onConnected() {
-        ESP_LOGI(moduleName_, "MQTT connected, subscribing to topics");
+        ESP_LOGD(moduleName_, "up → subscribe");
         if (!subscribeTopics()) {
             ESP_LOGE(moduleName_, "Failed to subscribe to topics");
         }

@@ -13,7 +13,7 @@
 
 namespace embed {
 
-static const char* TAG = "FwSlot";
+static const char* TAG = "fw";
 
 static constexpr char kNs[] = "embed";
 static constexpr char kVerKey[] = "otav";
@@ -100,7 +100,7 @@ static void clearCrashCounterTimer(void* /*arg*/)
     char ver[33]{};
     loadCounters(ver, sizeof(ver), pending, crash);
     if (crash != 0) {
-        ESP_LOGI(TAG, "stable boot — clearing crash-loop counter");
+        ESP_LOGI(TAG, "stable boot");
         saveCounters(runningVersion(), pending, 0);
     }
     zeroRtcCrash();

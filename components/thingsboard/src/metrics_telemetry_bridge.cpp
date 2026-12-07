@@ -5,7 +5,7 @@
 
 namespace thingsboard {
 
-static const char* TAG = "MetricsTbBridge";
+static const char* TAG = "tb.metrics";
 
 void MetricsTelemetryBridge::start()
 {
@@ -23,7 +23,7 @@ void MetricsTelemetryBridge::start()
     }
 
     metricsSlot_.connect(metrics->onMetricsCollected);
-    ESP_LOGI(TAG, "Bridging MetricsService → ThingsBoard telemetry");
+    ESP_LOGD(TAG, "Bridging MetricsService → ThingsBoard telemetry");
 }
 
 void MetricsTelemetryBridge::stop()

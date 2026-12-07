@@ -12,7 +12,7 @@
 
 namespace embed {
 
-static const char* TAG = "DevSettings";
+static const char* TAG = "dev.cfg";
 
 namespace {
 
@@ -238,7 +238,7 @@ bool factoryResetGpioHeld()
     if (!initResetGpio()) {
         return false;
     }
-    ESP_LOGI(TAG, "reset GPIO %d level=%d (0=pressed) hold=%d ms",
+    ESP_LOGI(TAG, "reset gpio=%d lvl=%d hold=%dms",
              kResetGpio, resetGpioLow() ? 0 : 1, kHoldMs);
     if (!resetGpioLow()) {
         return false;
@@ -247,7 +247,7 @@ bool factoryResetGpioHeld()
     const TickType_t t0 = xTaskGetTickCount();
     while ((xTaskGetTickCount() - t0) < pdMS_TO_TICKS(kHoldMs)) {
         if (!resetGpioLow()) {
-            ESP_LOGI(TAG, "reset GPIO released — cancel");
+            ESP_LOGI(TAG, "reset cancel");
             return false;
         }
         vTaskDelay(pdMS_TO_TICKS(50));
@@ -257,7 +257,7 @@ bool factoryResetGpioHeld()
 
 static void gpioWatchTask(void* /*arg*/)
 {
-    ESP_LOGI(TAG, "hold GPIO %d (BOOT) %d ms anytime → factory reset",
+    ESP_LOGI(TAG, "BOOT gpio=%d hold=%dms → factory reset",
              kResetGpio, kHoldMs);
     bool holding = false;
     TickType_t since = 0;
@@ -277,7 +277,7 @@ static void gpioWatchTask(void* /*arg*/)
             }
         } else if (holding) {
             holding = false;
-            ESP_LOGI(TAG, "BOOT released — factory reset cancelled");
+            ESP_LOGI(TAG, "BOOT cancel");
         }
         vTaskDelay(pdMS_TO_TICKS(50));
     }
@@ -410,7 +410,7 @@ static void rstBurstClearCb(void* /*arg*/)
     if (was == 0) {
         return;
     }
-    ESP_LOGI(TAG, "EN/RST burst counter cleared (was %lu)",
+    ESP_LOGI(TAG, "rst burst clear was=%lu",
              static_cast<unsigned long>(was));
     writeBurstCount(0);
 }
@@ -431,7 +431,7 @@ bool checkRstBurstFactoryReset()
         writeBurstCount(count);
     }
 
-    ESP_LOGI(TAG, "reset=%s EN/RST burst=%lu/%lu",
+    ESP_LOGI(TAG, "reset=%s burst=%lu/%lu",
              resetReasonName(why),
              static_cast<unsigned long>(count),
              static_cast<unsigned long>(kRstBurstNeed));
@@ -460,7 +460,7 @@ bool checkRstBurstFactoryReset()
         esp_timer_stop(s_rstClearTimer);
         esp_timer_start_once(s_rstClearTimer,
                              static_cast<uint64_t>(kRstBurstClearMs) * 1000ULL);
-        ESP_LOGI(TAG, "press EN/RST %lu more time(s) within %lu ms for factory reset",
+        ESP_LOGI(TAG, "rst need +%lu in %lums",
                  static_cast<unsigned long>(kRstBurstNeed - count),
                  static_cast<unsigned long>(kRstBurstClearMs));
     }

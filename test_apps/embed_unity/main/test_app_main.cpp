@@ -55,7 +55,7 @@ TEST_CASE("Message concept accepts POD + embed::string", "[embed][message]")
 
 extern "C" void app_main(void)
 {
-    ESP_LOGI(TAG, "Running embed Unity tests...");
+    ESP_LOGD(TAG, "Running embed Unity tests...");
     UNITY_BEGIN();
     unity_run_all_tests();
     UNITY_END();

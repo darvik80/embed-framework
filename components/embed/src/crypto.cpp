@@ -17,7 +17,7 @@
 
 namespace embed::crypto {
 
-static const char* TAG = "Crypto";
+static const char* TAG = "crypto";
 
 namespace {
 

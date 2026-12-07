@@ -13,7 +13,7 @@
 
 namespace embed {
 
-static constexpr char TAG[] = "Garland";
+static constexpr char TAG[] = "garland";
 static constexpr char kNvsNs[] = "applets";
 static constexpr char kNvsKey[] = "garland_cfg";
 
@@ -268,7 +268,7 @@ esp_err_t GarlandApplet::start()
     }
     reschedule();
     state_ = applet::State::Running;
-    ESP_LOGI(TAG, "started effect=%s strips=%u", cfg_.effect, cfg_.stripCount);
+    ESP_LOGD(TAG, "start effect=%s n=%u", cfg_.effect, cfg_.stripCount);
     return ESP_OK;
 }
 
@@ -286,7 +286,7 @@ esp_err_t GarlandApplet::stop()
         }
     }
     state_ = applet::State::Stopped;
-    ESP_LOGI(TAG, "stopped");
+    ESP_LOGD(TAG, "stop");
     return ESP_OK;
 }
 

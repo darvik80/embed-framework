@@ -8,7 +8,7 @@
 #include <cstring>
 #include <sys/time.h>
 
-static const char* TAG = "OssUploadService";
+static const char* TAG = "oss.up";
 
 #if defined(CONFIG_EMBED_OSS_UPLOAD_QUEUE_DEPTH)
 static constexpr UBaseType_t kQueueDepth = CONFIG_EMBED_OSS_UPLOAD_QUEUE_DEPTH;
@@ -39,7 +39,7 @@ void OssUploadService::start()
 
     xTaskCreatePinnedToCore(uploadTaskFunc, "oss_upload", 8192, this, 5, &uploadTask_, 1);
 
-    ESP_LOGI(TAG, "Started — uploading frames to OSS");
+    ESP_LOGD(TAG, "Started — uploading frames to OSS");
 }
 
 void OssUploadService::stop()
@@ -61,7 +61,7 @@ void OssUploadService::stop()
         queue_ = nullptr;
     }
 
-    ESP_LOGI(TAG, "Stopped");
+    ESP_LOGD(TAG, "Stopped");
 }
 
 void OssUploadService::onFrameReceived(const CameraFrame& msg, void* ctx)
@@ -89,7 +89,7 @@ void OssUploadService::onFrameReceived(const CameraFrame& msg, void* ctx)
         free(copy);
         ESP_LOGD(TAG, "Frame queue full — dropped seq=%lu", (unsigned long)msg.seq);
     } else {
-        ESP_LOGI(TAG, "Frame queued seq=%lu", (unsigned long)msg.seq);
+        ESP_LOGD(TAG, "Frame queued seq=%lu", (unsigned long)msg.seq);
     }
 }
 
@@ -124,7 +124,7 @@ void OssUploadService::uploadTaskFunc(void* arg)
                                              "application/octet-stream", frame.seq);
 
         if (err == ESP_OK) {
-            ESP_LOGI(TAG, "Uploaded %s (%zu B)", key, frame.len);
+            ESP_LOGD(TAG, "Uploaded %s (%zu B)", key, frame.len);
         } else {
             ESP_LOGW(TAG, "Upload failed for %s: %s", key, esp_err_to_name(err));
         }

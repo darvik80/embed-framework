@@ -9,7 +9,7 @@
 
 #if __has_include("esp_log.h")
 #include "esp_log.h"
-static const char* TAG = "TbAttributes";
+static const char* TAG = "tb.attr";
 #define TB_LOGW(...) ESP_LOGW(TAG, __VA_ARGS__)
 #else
 #define TB_LOGW(...) ((void)0)

@@ -18,7 +18,7 @@
 
 namespace embed {
 
-static const char* TAG = "MqttService";
+static const char* TAG = "mqtt";
 
 #if defined(CONFIG_MQTT_PROTOCOL_5) && defined(CONFIG_EMBED_MQTT_PROTOCOL_5) && \
     CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX > 0
@@ -41,7 +41,7 @@ MqttService::~MqttService() {
 }
 
 void MqttService::start() {
-    ESP_LOGI(TAG, "Starting MqttService, waiting for WiFi...");
+    ESP_LOGD(TAG, "start (wait wifi)");
 
     // Connect to WifiService signals
     auto& reg = ServiceRegistry::instance();
@@ -50,9 +50,9 @@ void MqttService::start() {
     if (wifi) {
         wifiConnectedSlot_.connect(wifi->onConnected);
         wifiDisconnectedSlot_.connect(wifi->onDisconnected);
-        ESP_LOGI(TAG, "Connected to WifiService signals");
+        ESP_LOGD(TAG, "wifi slots linked");
     } else {
-        ESP_LOGW(TAG, "WifiService not found — MQTT will not auto-connect");
+        ESP_LOGW(TAG, "no wifi service");
     }
 }
 
@@ -78,37 +78,37 @@ void MqttService::setBrokerEnabled(bool enabled)
     }
     brokerEnabled_ = enabled;
     if (!enabled) {
-        ESP_LOGI(TAG, "broker disabled — stopping MQTT session");
+        ESP_LOGD(TAG, "broker off");
         if (reconnectTimer_) {
             esp_timer_stop(reconnectTimer_);
         }
         handle(MqttStopEvent{});
         return;
     }
-    ESP_LOGI(TAG, "broker enabled — requesting MQTT connect");
+    ESP_LOGD(TAG, "broker on");
     handle(MqttStartEvent{});
 }
 
 void MqttService::onWifiConnected(const WifiConnected& /*msg*/, void* ctx) {
     auto* self = static_cast<MqttService*>(ctx);
     if (!self->brokerEnabled_) {
-        ESP_LOGI(TAG, "WiFi connected, MQTT broker held off");
+        ESP_LOGD(TAG, "wifi up, broker held");
         return;
     }
-    ESP_LOGI(TAG, "WiFi connected, starting MQTT...");
+    ESP_LOGD(TAG, "wifi up → connect");
     self->handle(MqttStartEvent{});
 }
 
 void MqttService::onWifiDisconnected(const WifiDisconnected& /*msg*/, void* ctx) {
     auto* self = static_cast<MqttService*>(ctx);
-    ESP_LOGW(TAG, "WiFi disconnected, stopping MQTT");
+    ESP_LOGW(TAG, "wifi down → stop");
     self->handle(MqttStopEvent{});
 }
 
 // ── State transition handlers ───────────────────────────────────────────
 
 void MqttService::onStateChanged(const TransitionTo<MqttConnectingState>&) {
-    ESP_LOGI("MqttSM", "-> Connecting (retry=%d)", retryCount_);
+    ESP_LOGD("mqtt.sm", "connecting retry=%d", retryCount_);
 
     // Recreate the client on every connect/reconnect attempt. Calling
     // esp_mqtt_client_start() again after a failed session returns ESP_FAIL
@@ -119,21 +119,21 @@ void MqttService::onStateChanged(const TransitionTo<MqttConnectingState>&) {
 
     esp_err_t ret = initMqttClient();
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to init MQTT client: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "init fail: %s", esp_err_to_name(ret));
         handle(MqttErrorEvent{.error = ret});
         return;
     }
 
     ret = esp_mqtt_client_start(client_);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to start MQTT client: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "start fail: %s", esp_err_to_name(ret));
         handle(MqttErrorEvent{.error = ret});
     }
 }
 
 void MqttService::onStateChanged(const TransitionTo<MqttConnectedState>&) {
     retryCount_ = 0;
-    ESP_LOGI("MqttSM", "[%s] -> Connected", currentStateName());
+    ESP_LOGD("mqtt.sm", "connected");
 
     MqttConnected msg;
     if (credentials_) {
@@ -144,15 +144,15 @@ void MqttService::onStateChanged(const TransitionTo<MqttConnectedState>&) {
 
 void MqttService::onStateChanged(const TransitionTo<MqttDisconnectedState>&) {
     retryCount_++;
-    ESP_LOGI("MqttSM", "[%s] -> Disconnected (retry %d/%d)",
-             currentStateName(), retryCount_, CONFIG_EMBED_MQTT_MAX_RETRY);
+    ESP_LOGD("mqtt.sm", "disconnected retry=%d/%d",
+             retryCount_, CONFIG_EMBED_MQTT_MAX_RETRY);
 
     if (std::holds_alternative<MqttConnectedState*>(getPrevState())) {
         onDisconnected.emit(MqttDisconnected{});
     }
 
     if (retryCount_ <= CONFIG_EMBED_MQTT_MAX_RETRY) {
-        ESP_LOGI(TAG, "Scheduling reconnect in %dms", CONFIG_EMBED_MQTT_RECONNECT_INTERVAL_MS);
+        ESP_LOGD(TAG, "reconnect in %dms", CONFIG_EMBED_MQTT_RECONNECT_INTERVAL_MS);
 
         if (!reconnectTimer_) {
             const esp_timer_create_args_t args = {
@@ -166,18 +166,18 @@ void MqttService::onStateChanged(const TransitionTo<MqttDisconnectedState>&) {
         }
         esp_timer_start_once(reconnectTimer_, CONFIG_EMBED_MQTT_RECONNECT_INTERVAL_MS * 1000);
     } else {
-        ESP_LOGE(TAG, "Max retries (%d) reached", CONFIG_EMBED_MQTT_MAX_RETRY);
+        ESP_LOGE(TAG, "max retry %d", CONFIG_EMBED_MQTT_MAX_RETRY);
         handle(MqttErrorEvent{.error = ESP_ERR_TIMEOUT});
     }
 }
 
 void MqttService::onStateChanged(const TransitionTo<MqttIdleState>&) {
-    ESP_LOGI("MqttSM", "[%s] -> Idle", currentStateName());
+    ESP_LOGD("mqtt.sm", "idle");
     destroyMqttClient();
 }
 
 void MqttService::onStateChanged(const TransitionTo<MqttErrorState>&) {
-    ESP_LOGI("MqttSM", "[%s] -> Error", currentStateName());
+    ESP_LOGD("mqtt.sm", "error");
     if (std::holds_alternative<MqttConnectedState*>(getPrevState())) {
         onDisconnected.emit(MqttDisconnected{});
     }
@@ -185,7 +185,7 @@ void MqttService::onStateChanged(const TransitionTo<MqttErrorState>&) {
 }
 
 void MqttService::onStateChanged(const Nothing&) {
-    ESP_LOGD("MqttSM", "[%s] no transition", currentStateName());
+    ESP_LOGD("mqtt.sm", "noop");
 }
 
 // ── Reconnect timer ─────────────────────────────────────────────────────
@@ -193,10 +193,10 @@ void MqttService::onStateChanged(const Nothing&) {
 void MqttService::reconnectTimerCallback(void* arg) {
     auto* self = static_cast<MqttService*>(arg);
     if (!self->brokerEnabled_) {
-        ESP_LOGI(TAG, "Reconnect timer ignored — broker disabled");
+        ESP_LOGD(TAG, "reconnect skip (broker off)");
         return;
     }
-    ESP_LOGI(TAG, "Reconnect timer fired, attempting connection...");
+    ESP_LOGD(TAG, "reconnect timer");
     self->handle(MqttStartEvent{});
 }
 
@@ -204,7 +204,7 @@ void MqttService::reconnectTimerCallback(void* arg) {
 
 esp_err_t MqttService::initMqttClient() {
     if (!credentials_) {
-        ESP_LOGE(TAG, "No credentials set");
+        ESP_LOGE(TAG, "no credentials");
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -252,7 +252,7 @@ esp_err_t MqttService::initMqttClient() {
 
     client_ = esp_mqtt_client_init(&mqttCfg);
     if (!client_) {
-        ESP_LOGE(TAG, "Failed to init MQTT client");
+        ESP_LOGE(TAG, "client init fail");
         return ESP_FAIL;
     }
 
@@ -267,7 +267,7 @@ esp_err_t MqttService::initMqttClient() {
             ESP_LOGW(TAG, "Topic alias max %d rejected: %s",
                      CONFIG_EMBED_MQTT_TOPIC_ALIAS_MAX, esp_err_to_name(aliasErr));
         } else {
-            ESP_LOGI(TAG, "MQTT 5.0, inbound topic alias max %d",
+            ESP_LOGD(TAG, "mqtt5 alias max=%d",
                      CONFIG_EMBED_MQTT_TOPIC_ALIAS_MAX);
         }
     }
@@ -291,14 +291,14 @@ esp_err_t MqttService::initMqttClient() {
     esp_err_t ret = esp_mqtt_client_register_event(
         client_, MQTT_EVENT_ANY, &mqttEventHandler, this);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to register MQTT event handler: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "handler fail: %s", esp_err_to_name(ret));
         esp_mqtt_client_destroy(client_);
         client_ = nullptr;
         return ret;
     }
 
     mqttInitialized_ = true;
-    ESP_LOGI(TAG, "MQTT client initialized (uri: %s)", credentials_->brokerUri());
+    ESP_LOGD(TAG, "client %s", credentials_->brokerUri());
     return ESP_OK;
 }
 
@@ -333,12 +333,12 @@ void MqttService::processMqttEvent(int32_t event_id, void* event_data) {
 
     switch (event->event_id) {
     case MQTT_EVENT_CONNECTED:
-        ESP_LOGI(TAG, "MQTT connected to broker");
+        ESP_LOGI(TAG, "up");
         handle(MqttBrokerConnectedEvent{});
         break;
 
     case MQTT_EVENT_DISCONNECTED:
-        ESP_LOGW(TAG, "MQTT disconnected from broker");
+        ESP_LOGW(TAG, "down");
         handle(MqttBrokerDisconnectedEvent{});
         break;
 
@@ -350,11 +350,11 @@ void MqttService::processMqttEvent(int32_t event_id, void* event_data) {
         if (event->data && event->data_len > 0) {
             msg.payload.assign(event->data, event->data_len);
             if (static_cast<size_t>(event->data_len) > msg.payload.capacity()) {
-                ESP_LOGW(TAG, "MQTT payload truncated: %d -> %zu bytes (topic=%s)",
+                ESP_LOGW(TAG, "rx truncated %d→%zu %s",
                          event->data_len, msg.payload.capacity(), msg.topic.c_str());
             }
         }
-        ESP_LOGD(TAG, "MQTT data: topic=%s len=%d", msg.topic.c_str(), event->data_len);
+        ESP_LOGD(TAG, "rx %s len=%d", msg.topic.c_str(), event->data_len);
         onMessage.emit(msg);
         break;
     }
@@ -362,11 +362,10 @@ void MqttService::processMqttEvent(int32_t event_id, void* event_data) {
     case MQTT_EVENT_SUBSCRIBED: {
         const bool failed = event->error_handle &&
             event->error_handle->error_type == MQTT_ERROR_TYPE_SUBSCRIBE_FAILED;
-        ESP_LOGI(TAG, "MQTT SUBACK msg_id=%d %s", event->msg_id,
-                 failed ? "FAILED" : "ok");
+        ESP_LOGD(TAG, "suback id=%d %s", event->msg_id, failed ? "FAIL" : "ok");
         if (event->data && event->data_len > 0) {
             for (int i = 0; i < event->data_len; ++i) {
-                ESP_LOGI(TAG, "  suback[%d]=0x%02x", i,
+                ESP_LOGD(TAG, "suback[%d]=0x%02x", i,
                          static_cast<unsigned>(static_cast<uint8_t>(event->data[i])));
             }
         }
@@ -374,29 +373,29 @@ void MqttService::processMqttEvent(int32_t event_id, void* event_data) {
     }
 
     case MQTT_EVENT_UNSUBSCRIBED:
-        ESP_LOGI(TAG, "MQTT UNSUBACK msg_id=%d", event->msg_id);
+        ESP_LOGD(TAG, "unsuback id=%d", event->msg_id);
         break;
 
     case MQTT_EVENT_PUBLISHED:
-        ESP_LOGD(TAG, "MQTT published, msg_id=%d", event->msg_id);
+        ESP_LOGD(TAG, "pub id=%d", event->msg_id);
         break;
 
     case MQTT_EVENT_ERROR:
-        ESP_LOGE(TAG, "MQTT error event");
+        ESP_LOGE(TAG, "error");
         if (event->error_handle) {
             switch (event->error_handle->error_type) {
             case MQTT_ERROR_TYPE_TCP_TRANSPORT:
-                ESP_LOGE(TAG, "Transport error: esp_tls=%d, tls_stack=%d, sock_errno=%d",
+                ESP_LOGE(TAG, "tls=%d stack=%d errno=%d",
                          event->error_handle->esp_tls_last_esp_err,
                          event->error_handle->esp_tls_stack_err,
                          event->error_handle->esp_transport_sock_errno);
                 break;
             case MQTT_ERROR_TYPE_CONNECTION_REFUSED:
-                ESP_LOGE(TAG, "Connection refused: 0x%x",
+                ESP_LOGE(TAG, "refused 0x%x",
                          event->error_handle->connect_return_code);
                 break;
             default:
-                ESP_LOGE(TAG, "MQTT error_type=%d", event->error_handle->error_type);
+                ESP_LOGE(TAG, "err_type=%d", event->error_handle->error_type);
                 break;
             }
         }
@@ -407,7 +406,7 @@ void MqttService::processMqttEvent(int32_t event_id, void* event_data) {
         break;
 
     default:
-        ESP_LOGD(TAG, "Unhandled MQTT event: %ld", event_id);
+        ESP_LOGD(TAG, "event %ld", event_id);
         break;
     }
 }

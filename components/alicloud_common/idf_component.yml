@@ -1,4 +1,4 @@
-version: "1.2.0"
+version: "1.2.1"
 description: "Alibaba Cloud common HTTP/URI/string utilities for ESP-IDF"
 dependencies:
   idf: ">=5.5"

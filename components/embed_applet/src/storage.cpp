@@ -8,7 +8,7 @@
 
 namespace embed::applet {
 
-static constexpr char TAG[] = "AppletStorage";
+static constexpr char TAG[] = "applet.fs";
 
 esp_err_t mountSpiffsStorage()
 {
@@ -33,10 +33,10 @@ esp_err_t mountSpiffsStorage()
     size_t total = 0;
     size_t used = 0;
     if (esp_spiffs_info("storage", &total, &used) == ESP_OK) {
-        ESP_LOGI(TAG, "SPIFFS %s total=%u used=%u", kStorageBase,
-                 static_cast<unsigned>(total), static_cast<unsigned>(used));
+        ESP_LOGI(TAG, "spiffs %s %u/%u", kStorageBase,
+                 static_cast<unsigned>(used), static_cast<unsigned>(total));
     } else {
-        ESP_LOGI(TAG, "SPIFFS %s mounted", kStorageBase);
+        ESP_LOGI(TAG, "spiffs %s", kStorageBase);
     }
 
     mkdir(kAppsDir, 0775);

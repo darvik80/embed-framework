@@ -17,7 +17,7 @@
 
 namespace cogitor::iot {
 
-static const char* TAG = "ConfigPortal";
+static const char* TAG = "portal";
 
 struct ConfigPortalService::Impl {
     embed::HttpServer http;
@@ -396,7 +396,7 @@ esp_err_t handleSave(httpd_req_t* req)
         return httpd_resp_sendstr(req, "save failed");
     }
 
-    ESP_LOGI(TAG, "saved wifi=%s cogitor=%s.%s @ %s — reboot",
+    ESP_LOGI(TAG, "saved wifi=%s %s.%s @ %s → reboot",
              wifi.ssid, cogitor.product, cogitor.device, cogitor.host);
     embed::scheduleReboot(1500);
     return redirectRoot(req, "saved=1");
@@ -504,7 +504,7 @@ void ConfigPortalService::start()
     const bool staHttp = false;
 #endif
     if (!ap && !staHttp) {
-        ESP_LOGI(TAG, "HTTP config disabled (not portal, STA HTTP off)");
+        ESP_LOGD(TAG, "HTTP config disabled (not portal, STA HTTP off)");
         return;
     }
 
@@ -543,7 +543,7 @@ void ConfigPortalService::start()
     impl_->http.registerUri(hotspot);
     impl_->http.registerUri(ncsi);
 
-    ESP_LOGI(TAG, "config HTTP on :%d (%s)", cfg.server_port, ap ? "SoftAP" : "STA");
+    ESP_LOGI(TAG, "http :%d (%s)", cfg.server_port, ap ? "SoftAP" : "STA");
 }
 
 void ConfigPortalService::stop()

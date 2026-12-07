@@ -4,7 +4,7 @@
 #include "cJSON.h"
 #include <sys/time.h>
 
-static const char* TAG = "NTP";
+static const char* TAG = "ali.ntp";
 
 namespace alicloud::iot {
 
@@ -26,7 +26,7 @@ bool NtpModule::subscribeTopics()
         ESP_LOGE(TAG, "Failed to subscribe to NTP response");
         return false;
     }
-    ESP_LOGI(TAG, "Subscribed to: %s", responseTopic.c_str());
+    ESP_LOGD(TAG, "Subscribed to: %s", responseTopic.c_str());
 
     subscribed_ = true;
     requestTimeSync();
@@ -65,7 +65,7 @@ bool NtpModule::requestTimeSync()
         ESP_LOGE(TAG, "Failed to request NTP sync");
         return false;
     }
-    ESP_LOGI(TAG, "Requested NTP sync, msg_id=%d", id);
+    ESP_LOGD(TAG, "Requested NTP sync, msg_id=%d", id);
     return true;
 }
 
@@ -118,7 +118,7 @@ void NtpModule::handleNtpResponse(std::string_view payload)
     int64_t rtt            = deviceRecvTime - deviceSendTime_;
     int64_t serverTime     = serverSendTime + rtt / 2;
 
-    ESP_LOGI(TAG, "deviceSend=%lld srvRecv=%lld srvSend=%lld rtt=%lldms → %lld",
+    ESP_LOGD(TAG, "deviceSend=%lld srvRecv=%lld srvSend=%lld rtt=%lldms → %lld",
              deviceSendTime, serverRecvTime, serverSendTime, rtt, serverTime);
 
     setSystemTime(serverTime);
@@ -138,7 +138,7 @@ bool NtpModule::setSystemTime(int64_t serverTimeMs)
         ESP_LOGE(TAG, "Failed to set system time");
         return false;
     }
-    ESP_LOGI(TAG, "System time updated to %lld ms", serverTimeMs);
+    ESP_LOGD(TAG, "System time updated to %lld ms", serverTimeMs);
     return true;
 }
 

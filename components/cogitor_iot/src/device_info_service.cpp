@@ -13,7 +13,7 @@
 
 namespace cogitor::iot {
 
-static const char* TAG = "Info";
+static const char* TAG = "ident";
 
 /// Product-facing reported attrs (esp_app_desc fills version / project name).
 static constexpr char kAppModel[] = "ESP32-S3";
@@ -49,16 +49,16 @@ void DeviceInfo::start()
     auto& reg = embed::ServiceRegistry::instance();
     iot_ = reg.getService<IotService>();
     if (!iot_) {
-        ESP_LOGE(TAG, "CogitorIotService missing");
+        ESP_LOGE(TAG, "IotService missing");
         return;
     }
     connectedSlot_.connect(iot_->onConnected);
 #if COGITOR_IOT_HAS_ATTRS
     attrUpdateSlot_.connect(iot_->onAttributeUpdate);
     attrResponseSlot_.connect(iot_->onAttributeResponse);
-    ESP_LOGI(TAG, "Will report attrs; desired sync=%d", desiredEnabled_ ? 1 : 0);
+    ESP_LOGD(TAG, "report on; desired=%d", desiredEnabled_ ? 1 : 0);
 #else
-    ESP_LOGI(TAG, "Will report attrs (desired sync not built)");
+    ESP_LOGD(TAG, "report on (no desired)");
 #endif
 }
 
@@ -109,8 +109,7 @@ void DeviceInfo::publishReported(IotService* iot)
         .addRawJson("script", "null");
 
     const int msgId = iot->publishAttributes(attrs, 1);
-    ESP_LOGI(TAG, "reported attrs msg_id=%d version=%s model=%s app=%s",
-             msgId, version, kAppModel, appName);
+    ESP_LOGD(TAG, "report id=%d ver=%s", msgId, version);
     iot->publishOtaVersion(version, "main", 1);
 }
 
@@ -125,15 +124,14 @@ void DeviceInfo::onConnected(const IotConnected&, void* ctx)
 
 #if COGITOR_IOT_HAS_ATTRS
     if (!self->desiredEnabled_) {
-        ESP_LOGI(TAG, "desired sync skipped (attrsEnabled=false)");
+        ESP_LOGD(TAG, "desired skipped");
         return;
     }
     AttributeRequestBuilder req;
     req.desiredAll();
     std::string reqId;
     const int msgId = self->iot_->requestAttributes(req, reqId, 1);
-    ESP_LOGI(TAG, "desired request msg_id=%d id=%s",
-             msgId, reqId.c_str());
+    ESP_LOGD(TAG, "desired req id=%d rid=%s", msgId, reqId.c_str());
 #endif
 }
 
@@ -146,7 +144,7 @@ void DeviceInfo::onAttrUpdate(const AttributeUpdate& upd, void* ctx)
     }
     auto parsed = parseAttributeUpdate(
         std::string_view(upd.payload.c_str(), upd.payload.size()));
-    ESP_LOGI(TAG, "desired update: %s", parsed.desiredJson.c_str());
+    ESP_LOGD(TAG, "desired len=%u", static_cast<unsigned>(parsed.desiredJson.size()));
 }
 
 void DeviceInfo::onAttrResponse(const AttributeResponse& res, void* ctx)
@@ -157,10 +155,10 @@ void DeviceInfo::onAttrResponse(const AttributeResponse& res, void* ctx)
     }
     auto parsed = parseAttributeResponse(
         std::string_view(res.payload.c_str(), res.payload.size()));
-    ESP_LOGI(TAG, "attr response id=%s reported=%s desired=%s",
+    ESP_LOGD(TAG, "attr rsp rid=%s rep=%u des=%u",
              res.requestId.c_str(),
-             parsed.reportedJson.c_str(),
-             parsed.desiredJson.c_str());
+             static_cast<unsigned>(parsed.reportedJson.size()),
+             static_cast<unsigned>(parsed.desiredJson.size()));
 }
 #endif
 

@@ -8,7 +8,7 @@
 
 #if __has_include("esp_log.h")
 #include "esp_log.h"
-static const char* TAG = "CogitorAttrs";
+static const char* TAG = "iot.attr";
 #define CI_LOGW(...) ESP_LOGW(TAG, __VA_ARGS__)
 #else
 #define CI_LOGW(...) ((void)0)

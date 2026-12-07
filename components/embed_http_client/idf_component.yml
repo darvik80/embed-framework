@@ -2,4 +2,4 @@ dependencies:
   idf:
     version: '>=5.5'
 description: Thin HTTP(S) client wrapper (esp_http_client) for streaming GET
-version: 1.0.0
+version: "1.2.1"

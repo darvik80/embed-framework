@@ -3,7 +3,7 @@
 #include "esp_log.h"
 #include "cJSON.h"
 
-static const char* TAG = "RemoteCfg";
+static const char* TAG = "ali.cfg";
 
 namespace alicloud::iot {
 
@@ -27,7 +27,7 @@ bool RemoteConfigModule::subscribeTopics()
     }
 
     subscribed_ = true;
-    ESP_LOGI(TAG, "Subscribed to RemoteConfig topics");
+    ESP_LOGD(TAG, "Subscribed to RemoteConfig topics");
     return true;
 }
 
@@ -72,7 +72,7 @@ bool RemoteConfigModule::getConfig(const std::string& configScope, const std::st
     free(jsonStr);
 
     if (id < 0) { ESP_LOGE(TAG, "Failed to request config"); return false; }
-    ESP_LOGI(TAG, "Requested config, msg_id=%d", id);
+    ESP_LOGD(TAG, "Requested config, msg_id=%d", id);
     return true;
 }
 
@@ -103,7 +103,7 @@ void RemoteConfigModule::handleConfigGetReply(std::string_view payload)
 
     RemoteConfigData config = parseConfigData(payload);
     if (configCb_) configCb_(config, msgId);
-    ESP_LOGI(TAG, "Received config: configId=%s", config.configId.c_str());
+    ESP_LOGD(TAG, "Received config: configId=%s", config.configId.c_str());
 }
 
 void RemoteConfigModule::handleConfigPush(std::string_view payload)
@@ -131,7 +131,7 @@ void RemoteConfigModule::handleConfigPush(std::string_view payload)
 
     RemoteConfigData config = parseConfigData(payload);
     if (configCb_) configCb_(config, msgId);
-    ESP_LOGI(TAG, "Received pushed config: configId=%s", config.configId.c_str());
+    ESP_LOGD(TAG, "Received pushed config: configId=%s", config.configId.c_str());
 }
 
 RemoteConfigData RemoteConfigModule::parseConfigData(std::string_view payload)

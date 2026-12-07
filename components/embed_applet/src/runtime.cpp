@@ -14,7 +14,7 @@
 
 namespace embed::applet {
 
-static constexpr char TAG[] = "AppletRuntime";
+static constexpr char TAG[] = "applet";
 static constexpr char kNvsNs[] = "applets";
 static constexpr char kNvsAutostart[] = "autostart"; // comma-separated names
 static constexpr char kNvsTransport[] = "transport";
@@ -380,7 +380,7 @@ void Runtime::persistAutostart() const
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "persist autostart failed: %s", esp_err_to_name(err));
     } else {
-        ESP_LOGI(TAG, "autostart=%s", list.empty() ? "(none)" : list.c_str());
+        ESP_LOGD(TAG, "autostart save %s", list.empty() ? "-" : list.c_str());
     }
     nvs.close();
 }
@@ -435,7 +435,7 @@ bool Runtime::loadAutostart()
             want[static_cast<size_t>(idx)] = true;
         }
     }
-    ESP_LOGI(TAG, "autostart load: %s", buf[0] ? buf : "(empty)");
+    ESP_LOGD(TAG, "autostart load %s", buf[0] ? buf : "-");
     startNormals(want);
     return true;
 }
@@ -495,7 +495,7 @@ void Runtime::bootstrap(const char* compiledTransport)
 
     if (!loadAutostart()) {
         // First boot: enable all Normal applets, then remember the set.
-        ESP_LOGI(TAG, "no autostart key — default start all Normal");
+        ESP_LOGI(TAG, "autostart miss → start all");
         startNormals(nullptr);
         persistAutostart();
     }

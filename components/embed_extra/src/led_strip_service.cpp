@@ -7,7 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 
-static const char* TAG = "LedStrip";
+static const char* TAG = "led";
 
 #ifndef CONFIG_EMBED_LED_STRIP_MAX
 #define CONFIG_EMBED_LED_STRIP_MAX 4
@@ -65,7 +65,7 @@ void LedStripService::start() {
         hw->strips[i].gpio = -1;
     }
     hw_ = hw;
-    ESP_LOGI(TAG, "ready (max %u strips, bind via attach(gpio, count))", hw->cap);
+    ESP_LOGD(TAG, "ready max=%u", hw->cap);
 }
 
 void LedStripService::stop() {
@@ -81,7 +81,7 @@ void LedStripService::stop() {
     hw_->strips = nullptr;
     free(hw_);
     hw_ = nullptr;
-    ESP_LOGI(TAG, "stopped");
+    ESP_LOGD(TAG, "stop");
 }
 
 LedStripService::Strip* LedStripService::find(int gpio) {
@@ -137,7 +137,7 @@ bool LedStripService::attach(int gpio, uint16_t count, uint8_t brightness) {
     xSemaphoreTake(hw_->lock, portMAX_DELAY);
 
     if (Strip* existing = find(gpio)) {
-        ESP_LOGI(TAG, "rebind gpio=%d (was count=%u)", gpio, existing->count);
+        ESP_LOGD(TAG, "rebind gpio=%d was=%u", gpio, existing->count);
         destroyStrip(*existing);
     }
 
@@ -186,7 +186,7 @@ bool LedStripService::attach(int gpio, uint16_t count, uint8_t brightness) {
     xSemaphoreGive(hw_->lock);
 
     emitChanged(snap, 0, 0, 0, false);
-    ESP_LOGI(TAG, "attached gpio=%d count=%u brightness=%u", gpio, count, brightness);
+    ESP_LOGD(TAG, "attach gpio=%d n=%u br=%u", gpio, count, brightness);
     return true;
 }
 
@@ -200,7 +200,7 @@ bool LedStripService::detach(int gpio) {
         xSemaphoreGive(hw_->lock);
         return false;
     }
-    ESP_LOGI(TAG, "detach gpio=%d", gpio);
+    ESP_LOGD(TAG, "detach gpio=%d", gpio);
     destroyStrip(*s);
     xSemaphoreGive(hw_->lock);
     return true;

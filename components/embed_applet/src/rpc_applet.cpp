@@ -8,7 +8,7 @@
 
 namespace embed::applet {
 
-static constexpr char TAG[] = "RpcApplet";
+static constexpr char TAG[] = "rpc";
 
 esp_err_t RpcApplet::start()
 {
@@ -34,7 +34,7 @@ esp_err_t RpcApplet::start()
     }
 
     state_ = State::Running;
-    ESP_LOGI(TAG, "rpc console ready (cmd via Cogitor when registered)");
+    ESP_LOGD(TAG, "rpc console ready (cmd via Cogitor when registered)");
     return ESP_OK;
 }
 

@@ -5,7 +5,7 @@
 
 namespace cogitor::iot {
 
-static const char* TAG = "MqttTransport";
+static const char* TAG = "mqtt.tx";
 
 MqttTransport::MqttTransport(const CogitorCredentials& credentials)
     : credentials_(&credentials)
@@ -123,7 +123,7 @@ void MqttTransport::subscribeDownstream()
             continue;
         }
         any = true;
-        ESP_LOGI(TAG, "Subscribed: %s msg_id=%d", filter.c_str(), msgId);
+        ESP_LOGD(TAG, "sub %s id=%d", filter.c_str(), msgId);
     }
     subscribed_ = any;
 }
@@ -155,7 +155,7 @@ void MqttTransport::unsubscribeDownstream()
 void MqttTransport::onMqttConnected(const embed::MqttConnected& msg, void* ctx)
 {
     auto* self = static_cast<MqttTransport*>(ctx);
-    ESP_LOGI(TAG, "MQTT connected — subscribing downstream");
+    ESP_LOGD(TAG, "session up → subscribe");
     self->subscribeDownstream();
 
     TransportConnected out{};

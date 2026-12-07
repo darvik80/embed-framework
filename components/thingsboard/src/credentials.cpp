@@ -17,7 +17,7 @@ constexpr size_t kPassMax = 128;
 constexpr size_t kClientIdMax = 64;
 constexpr size_t kUriMax = 196;
 
-const char* TAG = "TbCredentials";
+const char* TAG = "tb.cred";
 
 std::string makeUri(std::string_view host, bool useTls, uint16_t port)
 {

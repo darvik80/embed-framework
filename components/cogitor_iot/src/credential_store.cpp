@@ -9,7 +9,7 @@
 
 namespace cogitor::iot {
 
-static const char* TAG = "CogitorCredsNvs";
+static const char* TAG = "iot.nvs";
 
 std::optional<CogitorCredentials> loadOrSeedCredentials(
     std::string_view seedProductId,
@@ -27,7 +27,7 @@ std::optional<CogitorCredentials> loadOrSeedCredentials(
     const bool fromNvs = loadSettings(s) && settingsComplete(s);
 
     if (embed::isConfigPortalRequested() && !fromNvs) {
-        ESP_LOGI(TAG, "portal requested — skip Kconfig seed");
+        ESP_LOGD(TAG, "portal → skip seed");
         return std::nullopt;
     }
 
@@ -37,14 +37,14 @@ std::optional<CogitorCredentials> loadOrSeedCredentials(
         }
         if (seedProductId.empty() || seedDeviceId.empty() || seedHost.empty() ||
             seedAccessToken.empty()) {
-            ESP_LOGE(TAG, "NVS empty and Kconfig seed incomplete");
+            ESP_LOGE(TAG, "empty nvs, seed incomplete");
             return std::nullopt;
         }
         if (seedProductId.size() >= sizeof(s.product) ||
             seedDeviceId.size() >= sizeof(s.device) ||
             seedHost.size() >= sizeof(s.host) ||
             seedAccessToken.size() >= sizeof(s.token)) {
-            ESP_LOGE(TAG, "Kconfig seed too long");
+            ESP_LOGE(TAG, "seed too long");
             return std::nullopt;
         }
         std::memcpy(s.product, seedProductId.data(), seedProductId.size());
@@ -67,10 +67,10 @@ std::optional<CogitorCredentials> loadOrSeedCredentials(
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "seed persist failed: %s", esp_err_to_name(err));
         } else {
-            ESP_LOGI(TAG, "seeded Kconfig → NVS %s.%s @ %s", s.product, s.device, s.host);
+            ESP_LOGI(TAG, "seed %s.%s @ %s", s.product, s.device, s.host);
         }
     } else {
-        ESP_LOGI(TAG, "loaded NVS %s.%s @ %s tls=%d short=%d port=%u",
+        ESP_LOGD(TAG, "nvs %s.%s @ %s tls=%d short=%d port=%u",
                  s.product, s.device, s.host, s.useTls ? 1 : 0, s.topicShort ? 1 : 0,
                  static_cast<unsigned>(s.port));
 
@@ -79,7 +79,7 @@ std::optional<CogitorCredentials> loadOrSeedCredentials(
             std::memcpy(s.dtlsPsk, seedDtlsPsk.data(), seedDtlsPsk.size());
             s.dtlsPsk[seedDtlsPsk.size()] = '\0';
             if (saveSettings(s) == ESP_OK) {
-                ESP_LOGI(TAG, "backfilled DTLS-PSK from Kconfig into NVS");
+                ESP_LOGD(TAG, "psk backfill");
             }
         }
     }
@@ -91,7 +91,7 @@ std::optional<CogitorCredentials> loadOrSeedCredentials(
         return creds;
     }
     if (!creds->setDtlsPsk(s.dtlsPsk)) {
-        ESP_LOGW(TAG, "DTLS-PSK in NVS is not 64 hex chars — CoAP disabled");
+        ESP_LOGW(TAG, "psk bad len → coap off");
     }
     creds->setCoapEndpoint(seedCoapHost.empty() ? std::string_view{s.host} : seedCoapHost,
                            seedCoapPort);

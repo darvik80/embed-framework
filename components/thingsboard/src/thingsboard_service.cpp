@@ -9,7 +9,7 @@
 
 namespace thingsboard {
 
-static const char* TAG = "ThingsBoardService";
+static const char* TAG = "tb";
 
 ThingsBoardService::ThingsBoardService(TopicStyle style)
     : topics_(style)
@@ -27,7 +27,7 @@ void ThingsBoardService::start()
     mqttDisconnectedSlot_.connect(mqtt_->onDisconnected);
     mqttMessageSlot_.connect(mqtt_->onMessage);
 
-    ESP_LOGI(TAG, "Started (topic style=%s)",
+    ESP_LOGI(TAG, "up style=%s",
              topics_.style() == TopicStyle::Short ? "short/v2" : "standard/v1");
 }
 
@@ -38,7 +38,7 @@ void ThingsBoardService::stop()
     mqttMessageSlot_.disconnect();
     unsubscribeAll();
     mqtt_ = nullptr;
-    ESP_LOGI(TAG, "Stopped");
+    ESP_LOGD(TAG, "Stopped");
 }
 
 int ThingsBoardService::publishTelemetry(std::string_view json, int qos)
@@ -134,7 +134,7 @@ int ThingsBoardService::requestAttributes(std::string_view keysJson, int qos)
     int msgId = mqtt_->publish(topic.c_str(), keysJson.data(),
                                static_cast<int>(keysJson.size()), qos);
     if (msgId >= 0) {
-        ESP_LOGI(TAG, "attribute request id=%lu msgId=%d",
+        ESP_LOGD(TAG, "attribute request id=%lu msgId=%d",
                  static_cast<unsigned long>(id), msgId);
     }
     return msgId;
@@ -171,7 +171,7 @@ int ThingsBoardService::requestAttributes(const AttributeRequestBuilder& request
     int msgId = mqtt_->publish(topic.c_str(), json.data(),
                                static_cast<int>(json.size()), qos);
     if (msgId >= 0) {
-        ESP_LOGI(TAG, "attribute request id=%lu payload=%s",
+        ESP_LOGD(TAG, "attribute request id=%lu payload=%s",
                  static_cast<unsigned long>(outRequestId), json.c_str());
     }
     return msgId;
@@ -188,7 +188,7 @@ int ThingsBoardService::respondRpc(uint32_t requestId, std::string_view jsonPayl
 void ThingsBoardService::onMqttConnected(const embed::MqttConnected& /*msg*/, void* ctx)
 {
     auto* self = static_cast<ThingsBoardService*>(ctx);
-    ESP_LOGI(TAG, "MQTT connected — subscribing ThingsBoard topics");
+    ESP_LOGD(TAG, "up → subscribe");
     self->subscribeAll();
 }
 
@@ -214,7 +214,7 @@ void ThingsBoardService::subscribeAll()
     mqtt_->subscribe(topics_.attributesResponseSubscribe().c_str(), 1);
     mqtt_->subscribe(topics_.rpcRequestSubscribe().c_str(), 1);
     subscribed_ = true;
-    ESP_LOGI(TAG, "Subscribed: attributes + attr responses + RPC requests");
+    ESP_LOGD(TAG, "Subscribed: attributes + attr responses + RPC requests");
 }
 
 void ThingsBoardService::unsubscribeAll()
@@ -262,7 +262,7 @@ void ThingsBoardService::handleMessage(std::string_view topic, std::string_view 
         AttributeResponse res{};
         res.requestId = Topics::parseTrailingId(topic);
         res.payload.assign(payload.data(), payload.size());
-        ESP_LOGI(TAG, "attribute response id=%lu len=%u",
+        ESP_LOGD(TAG, "attribute response id=%lu len=%u",
                  static_cast<unsigned long>(res.requestId),
                  static_cast<unsigned>(res.payload.size()));
         onAttributeResponse.emit(res);
@@ -272,7 +272,7 @@ void ThingsBoardService::handleMessage(std::string_view topic, std::string_view 
     if (Topics::isAttributeUpdate(topic)) {
         AttributeUpdate upd{};
         upd.payload.assign(payload.data(), payload.size());
-        ESP_LOGI(TAG, "shared attribute update len=%u",
+        ESP_LOGD(TAG, "shared attribute update len=%u",
                  static_cast<unsigned>(upd.payload.size()));
         onAttributeUpdate.emit(upd);
         return;

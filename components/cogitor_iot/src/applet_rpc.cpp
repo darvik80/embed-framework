@@ -14,7 +14,7 @@
 
 namespace cogitor::iot {
 
-static constexpr char TAG[] = "AppletRpc";
+static constexpr char TAG[] = "applet.rpc";
 
 static AppletExtraHandler g_extraHandler = nullptr;
 static void* g_extraCtx = nullptr;
@@ -260,7 +260,7 @@ void publishAppletReported(IotService& iot)
         .addRawJson("transport", rt.transportReportedJson())
         .addRawJson("script", "null");
     const int msgId = iot.publishAttributes(attrs, 1);
-    ESP_LOGI(TAG, "reported apps/features msg_id=%d transport=%s", msgId, rt.activeTransport());
+    ESP_LOGD(TAG, "apps report id=%d tx=%s", msgId, rt.activeTransport());
 }
 
 void registerAppletRpc(IotService& iot)
@@ -290,7 +290,7 @@ void registerAppletRpc(IotService& iot)
             return static_cast<IotService*>(ctx)->switchTransport(name);
         },
         &iot);
-    ESP_LOGI(TAG, "RPC applet / cmd registered");
+    ESP_LOGD(TAG, "rpc registered");
 }
 
 } // namespace cogitor::iot

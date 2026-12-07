@@ -12,7 +12,7 @@
 
 namespace embed {
 
-static const char* TAG = "WifiService";
+static const char* TAG = "wifi";
 
 WifiService::~WifiService() {
     stop();
@@ -29,18 +29,18 @@ const char* WifiService::apSsid() const
 }
 
 void WifiService::start() {
-    ESP_LOGI(TAG, "Starting WifiService");
+    ESP_LOGD(TAG, "start");
 
     // NVS must be initialized before WiFi (PHY cal + device credentials)
     esp_err_t ret = NvsStore::initFlash();
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to initialize NVS: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "nvs init: %s", esp_err_to_name(ret));
         return;
     }
 
     ret = initEventLoop();
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to initialize event loop: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "event loop: %s", esp_err_to_name(ret));
         return;
     }
 
@@ -50,17 +50,17 @@ void WifiService::start() {
 
     ret = initWifiSdk();
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to initialize WiFi: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "init: %s", esp_err_to_name(ret));
         handle(WifiErrorEvent{.error = ret});
         return;
     }
 
-    ESP_LOGI(TAG, "WifiService started successfully");
+    ESP_LOGI(TAG, "up");
 }
 
 void WifiService::stop() {
     if (!wifiInitialized_) return;
-    ESP_LOGI(TAG, "Stopping WifiService");
+    ESP_LOGD(TAG, "stop");
 
     if (wifiEventHandler_) {
         esp_event_handler_instance_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, wifiEventHandler_);
@@ -95,7 +95,7 @@ esp_err_t WifiService::initEventLoop() {
                                                &wifiEventHandler, this,
                                                &wifiEventHandler_);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to register WiFi handler: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "wifi handler: %s", esp_err_to_name(ret));
         return ret;
     }
 
@@ -104,7 +104,7 @@ esp_err_t WifiService::initEventLoop() {
                                                &ipEventHandler, this,
                                                &ipEventHandler_);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to register IP handler: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "ip handler: %s", esp_err_to_name(ret));
         return ret;
     }
 
@@ -123,14 +123,14 @@ esp_err_t WifiService::initWifiSdk() {
 
     esp_err_t ret = esp_wifi_init(&cfg);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to initialize WiFi: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "init: %s", esp_err_to_name(ret));
         return ret;
     }
 
     if (softAp_) {
         ret = esp_wifi_set_mode(WIFI_MODE_AP);
         if (ret != ESP_OK) {
-            ESP_LOGE(TAG, "Failed to set AP mode: %s", esp_err_to_name(ret));
+            ESP_LOGE(TAG, "ap mode: %s", esp_err_to_name(ret));
             return ret;
         }
 
@@ -163,13 +163,13 @@ esp_err_t WifiService::initWifiSdk() {
 
         ret = esp_wifi_set_config(WIFI_IF_AP, &wifiConfig_);
         if (ret != ESP_OK) {
-            ESP_LOGE(TAG, "Failed to set AP config: %s", esp_err_to_name(ret));
+            ESP_LOGE(TAG, "ap cfg: %s", esp_err_to_name(ret));
             return ret;
         }
 
         ret = esp_wifi_start();
         if (ret != ESP_OK) {
-            ESP_LOGE(TAG, "Failed to start AP: %s", esp_err_to_name(ret));
+            ESP_LOGE(TAG, "ap start: %s", esp_err_to_name(ret));
             return ret;
         }
         ESP_LOGW(TAG, "SoftAP ssid=%s http://192.168.4.1/", ssid);
@@ -179,7 +179,7 @@ esp_err_t WifiService::initWifiSdk() {
 
     ret = esp_wifi_set_mode(WIFI_MODE_STA);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to set WiFi mode: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "mode: %s", esp_err_to_name(ret));
         return ret;
     }
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_ps(WIFI_PS_NONE));
@@ -189,17 +189,17 @@ esp_err_t WifiService::initWifiSdk() {
         std::strncpy(ws.ssid, CONFIG_EMBED_WIFI_SSID, sizeof(ws.ssid) - 1);
         std::strncpy(ws.password, CONFIG_EMBED_WIFI_PASSWORD, sizeof(ws.password) - 1);
         if (ws.ssid[0] == '\0') {
-            ESP_LOGE(TAG, "No WiFi SSID in NVS or Kconfig");
+            ESP_LOGE(TAG, "no ssid");
             return ESP_ERR_INVALID_ARG;
         }
         const esp_err_t saveErr = saveWifiSettings(ws);
         if (saveErr != ESP_OK) {
-            ESP_LOGW(TAG, "WiFi seed persist failed: %s", esp_err_to_name(saveErr));
+            ESP_LOGW(TAG, "seed persist: %s", esp_err_to_name(saveErr));
         } else {
-            ESP_LOGI(TAG, "WiFi seeded into NVS ssid=%s", ws.ssid);
+            ESP_LOGD(TAG, "seed ssid=%s", ws.ssid);
         }
     } else {
-        ESP_LOGI(TAG, "WiFi from NVS ssid=%s", ws.ssid);
+        ESP_LOGD(TAG, "nvs ssid=%s", ws.ssid);
     }
 
     wifi_config_t cfgSta{};
@@ -212,13 +212,13 @@ esp_err_t WifiService::initWifiSdk() {
 
     ret = esp_wifi_set_config(WIFI_IF_STA, &cfgSta);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to set WiFi config: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "cfg: %s", esp_err_to_name(ret));
         return ret;
     }
 
     ret = esp_wifi_start();
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to start WiFi: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "start: %s", esp_err_to_name(ret));
         return ret;
     }
 
@@ -227,12 +227,12 @@ esp_err_t WifiService::initWifiSdk() {
 }
 
 void WifiService::processWifiEvent(int32_t event_id, void* event_data) {
-    ESP_LOGI(TAG, "WiFi event: %ld, state: %s", event_id, currentStateName());
+    ESP_LOGD(TAG, "event %ld state=%s", event_id, currentStateName());
 
     switch (event_id) {
     case WIFI_EVENT_AP_START:
         if (softAp_) {
-            ESP_LOGI(TAG, "SoftAP up ssid=%s http://192.168.4.1/", apSsid());
+            ESP_LOGI(TAG, "softap ssid=%s http://192.168.4.1/", apSsid());
             WifiConnected msg{};
             msg.ip.assign("192.168.4.1", 11);
             onConnected.emit(msg);
@@ -241,7 +241,7 @@ void WifiService::processWifiEvent(int32_t event_id, void* event_data) {
 
     case WIFI_EVENT_AP_STACONNECTED: {
         auto* ev = static_cast<wifi_event_ap_staconnected_t*>(event_data);
-        ESP_LOGI(TAG, "SoftAP client " MACSTR, MAC2STR(ev->mac));
+        ESP_LOGD(TAG, "softap client " MACSTR, MAC2STR(ev->mac));
         break;
     }
 
@@ -249,44 +249,44 @@ void WifiService::processWifiEvent(int32_t event_id, void* event_data) {
         if (softAp_) {
             break;
         }
-        ESP_LOGI(TAG, "WiFi started, connecting...");
+        ESP_LOGD(TAG, "connecting");
         esp_wifi_connect();
         handle(WifiConnectEvent{});
         break;
 
     case WIFI_EVENT_STA_CONNECTED:
-        ESP_LOGI(TAG, "WiFi associated with AP");
+        ESP_LOGD(TAG, "associated");
         break;
 
     case WIFI_EVENT_STA_DISCONNECTED: {
         auto* event = static_cast<wifi_event_sta_disconnected_t*>(event_data);
-        ESP_LOGW(TAG, "WiFi disconnected: reason=%d", event->reason);
+        ESP_LOGW(TAG, "down reason=%d", event->reason);
         handle(WifiDisconnectEvent{.reason = event->reason});
 
         if (retryCount_ <= CONFIG_EMBED_WIFI_MAX_RETRY) {
-            ESP_LOGI(TAG, "Attempting reconnect...");
+            ESP_LOGD(TAG, "reconnect");
             esp_wifi_connect();
             handle(WifiConnectEvent{});
         } else {
-            ESP_LOGE(TAG, "Max retries (%d) reached, giving up", CONFIG_EMBED_WIFI_MAX_RETRY);
+            ESP_LOGE(TAG, "max retry %d", CONFIG_EMBED_WIFI_MAX_RETRY);
             handle(WifiErrorEvent{.error = ESP_ERR_TIMEOUT});
         }
         break;
     }
 
     default:
-        ESP_LOGD(TAG, "Unhandled WiFi event: %ld", event_id);
+        ESP_LOGD(TAG, "event %ld", event_id);
         break;
     }
 }
 
 void WifiService::processIpEvent(int32_t event_id, void* event_data) {
-    ESP_LOGI(TAG, "IP event: %ld, state: %s", event_id, currentStateName());
+    ESP_LOGD(TAG, "ip event %ld state=%s", event_id, currentStateName());
 
     switch (event_id) {
     case IP_EVENT_STA_GOT_IP: {
         auto* event = static_cast<ip_event_got_ip_t*>(event_data);
-        ESP_LOGI(TAG, "Got IP: " IPSTR, IP2STR(&event->ip_info.ip));
+        ESP_LOGI(TAG, "ip=" IPSTR, IP2STR(&event->ip_info.ip));
 
         WifiGotIpEvent gotIp{};
         snprintf(gotIp.ip.data(), gotIp.ip.capacity() + 1, IPSTR, IP2STR(&event->ip_info.ip));
@@ -295,12 +295,12 @@ void WifiService::processIpEvent(int32_t event_id, void* event_data) {
     }
 
     case IP_EVENT_STA_LOST_IP:
-        ESP_LOGI(TAG, "Lost IP");
+        ESP_LOGI(TAG, "ip lost");
         handle(WifiDisconnectEvent{.reason = WIFI_REASON_STA_LEAVING});
         break;
 
     default:
-        ESP_LOGD(TAG, "Unhandled IP event: %ld", event_id);
+        ESP_LOGD(TAG, "ip event %ld", event_id);
         break;
     }
 }

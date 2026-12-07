@@ -26,7 +26,7 @@ extern "C" {
 
 namespace embed::lua {
 
-static constexpr char TAG[] = "LuaBind";
+static constexpr char TAG[] = "lua.bind";
 
 namespace {
 
@@ -52,7 +52,7 @@ embed::LedStripService* strip()
 
 int l_log_info(lua_State* L)
 {
-    ESP_LOGI(TAG, "%s", luaL_checkstring(L, 1));
+    ESP_LOGD(TAG, "%s", luaL_checkstring(L, 1));
     return 0;
 }
 int l_log_warn(lua_State* L)

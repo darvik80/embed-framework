@@ -17,7 +17,7 @@ namespace embed::coap {
 
 namespace {
 
-const char* TAG = "EmbedCoap";
+const char* TAG = "coap";
 
 constexpr size_t kQueueDepth = 32; // set_led / RPC bursts on CoAP NSTART=1
 constexpr uint32_t kTickMs = 20;
@@ -200,7 +200,7 @@ struct CoapCallbacks {
                     note.payload.assign(reinterpret_cast<const char*>(data), len);
                 }
                 if (!note.payload.empty()) {
-                    ESP_LOGI(TAG, "uplink reply %s code=%u.%02u payload=%u",
+                    ESP_LOGD(TAG, "uplink reply %s code=%u.%02u payload=%u",
                              pathBuf, code >> 5, code & 0x1f,
                              static_cast<unsigned>(note.payload.size()));
                     self->onNotification.emit(note);
@@ -408,7 +408,7 @@ void Client::run()
     coap_register_response_handler(ctx_, &CoapCallbacks::onResponse);
 
     nextConnectMs_ = nowMs();
-    ESP_LOGI(TAG, "client task up, observe=%u keepalive=%us",
+    ESP_LOGD(TAG, "task up obs=%u ka=%us",
              static_cast<unsigned>(observeCount_), keepAliveSec);
 
     while (!stop_) {
@@ -467,7 +467,7 @@ void Client::run()
     flushQueue(urgentQueue_);
     coap_free_context(ctx_);
     ctx_ = nullptr;
-    ESP_LOGI(TAG, "client task stopped");
+    ESP_LOGD(TAG, "task stop");
 }
 
 void Client::beginConnect(uint64_t now)
@@ -509,7 +509,7 @@ void Client::beginConnect(uint64_t now)
     connectStartMs_ = now;
     established_ = false;
     dead_ = false;
-    ESP_LOGI(TAG, "DTLS-PSK handshake → %s:%u", host_.c_str(), static_cast<unsigned>(port_));
+    ESP_LOGI(TAG, "dtls %s:%u", host_.c_str(), static_cast<unsigned>(port_));
 }
 
 void Client::onEstablished(uint64_t now)
@@ -524,7 +524,7 @@ void Client::onEstablished(uint64_t now)
     observesDeadlineMs_ = now + 20'000; // still require r/cmd (see maybeEmitConnected)
     uplinkHoldoffMs_ = now + 60'000;    // until settle moves this earlier
     nextRpcObserveRefreshMs_ = 0;
-    ESP_LOGI(TAG, "CoAP session up (%s:%u)", host_.c_str(), static_cast<unsigned>(port_));
+    ESP_LOGI(TAG, "up %s:%u", host_.c_str(), static_cast<unsigned>(port_));
 
     observeNext_ = 0;
     nextObserveMs_ = now;
@@ -639,7 +639,7 @@ void Client::maybeEmitConnected(uint64_t now)
             }
         }
     } else {
-        ESP_LOGI(TAG, "all %u Observe registrations ACKed",
+        ESP_LOGI(TAG, "observe ok %u",
                  static_cast<unsigned>(observeCount_));
     }
     stateEmitted_ = true;
@@ -711,7 +711,7 @@ void Client::progressObservations(uint64_t now)
         nextObserveMs_ = now + 200;
         return;
     }
-    ESP_LOGI(TAG, "observe %u/%u %s", static_cast<unsigned>(i + 1),
+    ESP_LOGD(TAG, "observe %u/%u %s", static_cast<unsigned>(i + 1),
              static_cast<unsigned>(observeCount_), observe_[i].c_str());
     ++observeNext_;
     nextObserveMs_ = now + 750; // space CON observes for DTLS NSTART
@@ -748,7 +748,7 @@ void Client::retryFailedObservations(uint64_t now)
             ESP_LOGW(TAG, "observe retry send failed (%s)", observe_[i].c_str());
             break;
         }
-        ESP_LOGI(TAG, "observe retry %s", observe_[i].c_str());
+        ESP_LOGD(TAG, "observe retry %s", observe_[i].c_str());
         // One CON per pass — NSTART=1 on DTLS. Retry sooner than before.
         observeRetryMs_ = now + 1000;
         return;

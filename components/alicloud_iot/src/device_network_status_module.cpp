@@ -3,7 +3,7 @@
 #include "esp_log.h"
 #include "cJSON.h"
 
-static const char* TAG = "NetStatus";
+static const char* TAG = "ali.net";
 
 static cJSON* buildWifiObject(const alicloud::iot::NetworkStatusData& status)
 {
@@ -37,7 +37,7 @@ bool DeviceNetworkStatusModule::subscribeTopics()
     }
 
     subscribed_ = true;
-    ESP_LOGI(TAG, "Subscribed to NetworkStatus topics");
+    ESP_LOGD(TAG, "Subscribed to NetworkStatus topics");
     return true;
 }
 
@@ -84,7 +84,7 @@ bool DeviceNetworkStatusModule::reportCurrentStatus(const NetworkStatusData& sta
     free(jsonStr);
 
     if (id < 0) { ESP_LOGE(TAG, "Failed to report current status"); return false; }
-    ESP_LOGI(TAG, "Reported current network status, msg_id=%d", id);
+    ESP_LOGD(TAG, "Reported current network status, msg_id=%d", id);
     return true;
 }
 
@@ -129,7 +129,7 @@ bool DeviceNetworkStatusModule::reportHistoryStatus(const std::vector<NetworkSta
     free(jsonStr);
 
     if (id < 0) { ESP_LOGE(TAG, "Failed to report history status"); return false; }
-    ESP_LOGI(TAG, "Reported %zu history status entries, msg_id=%d", statuses.size(), id);
+    ESP_LOGD(TAG, "Reported %zu history status entries, msg_id=%d", statuses.size(), id);
     return true;
 }
 
@@ -147,7 +147,7 @@ void DeviceNetworkStatusModule::handleDiagPostReply(std::string_view payload)
     cJSON* codeItem = cJSON_GetObjectItem(root, "code");
     int code = (codeItem && cJSON_IsNumber(codeItem)) ? codeItem->valueint : -1;
     cJSON_Delete(root);
-    if (code == 200) ESP_LOGI(TAG, "Diag post successful");
+    if (code == 200) ESP_LOGD(TAG, "Diag post successful");
     else             ESP_LOGE(TAG, "Diag post failed, code=%d", code);
 }
 

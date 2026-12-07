@@ -979,13 +979,13 @@ void http_headers_dump(const http_headers_t* hh)
     }
 
     if (hh->count == 0) {
-        ESP_LOGI("HTTP_HEADERS", "No headers");
+        ESP_LOGD("HTTP_HEADERS", "No headers");
         return;
     }
 
-    ESP_LOGI("HTTP_HEADERS", "Total headers: %zu", hh->count);
+    ESP_LOGD("HTTP_HEADERS", "Total headers: %zu", hh->count);
     for (size_t i = 0; i < hh->count; i++) {
-        ESP_LOGI("HTTP_HEADERS", "  [%zu] %s: %s", 
+        ESP_LOGD("HTTP_HEADERS", "  [%zu] %s: %s", 
                  i, 
                  hh->headers[i].name ? hh->headers[i].name : "(null)",
                  hh->headers[i].value ? hh->headers[i].value : "(null)");

@@ -23,6 +23,7 @@
 #include "embed_lua/lua_applet.hpp"
 #endif
 
+#include "esp_app_desc.h"
 #include "esp_tls.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -39,7 +40,7 @@
 
 namespace {
 
-constexpr char TAG[] = "Main";
+constexpr char TAG[] = "main";
 
 /// SoftAP portal recovery over UART (PC stays on home Wi‑Fi). Send `!RESTORE\n`.
 bool tryPortalUartRestore(uint32_t waitMs)
@@ -179,38 +180,38 @@ public:
         if (metrics) {
             metrics_slot_.connect(metrics->onMetricsCollected);
         }
-        ESP_LOGI("Monitor", "slots connected: wifi=%d metrics=%d mqtt=%d",
+        ESP_LOGD("mon", "slots wifi=%d metrics=%d mqtt=%d",
                  wifi != nullptr, metrics != nullptr, mqttLinked);
     }
 
 private:
     static void onWifiConnected(const embed::WifiConnected& msg, void* /*ctx*/) {
-        ESP_LOGI("Monitor", "WiFi CONNECTED, IP: %s", msg.ip.c_str());
+        ESP_LOGI("mon", "wifi ip=%s", msg.ip.c_str());
     }
 
     static void onWifiDisconnected(const embed::WifiDisconnected& msg, void* /*ctx*/) {
-        ESP_LOGI("Monitor", "WiFi DISCONNECTED, reason=%u", msg.reason);
+        ESP_LOGI("mon", "wifi down reason=%u", msg.reason);
     }
 
     static void onMetricsCollected(const embed::MetricsCollected& msg, void* /*ctx*/) {
-        ESP_LOGD("Monitor",
-                 "METRICS: cpu=%u%% heap=%u dram=%u/%u psram=%u uptime=%us wifi=%s",
+        ESP_LOGD("mon",
+                 "cpu=%u%% heap=%u dram=%u/%u psram=%u up=%us wifi=%s",
                  msg.cpuUsagePercent, msg.freeHeap, msg.freeDram, msg.totalDram,
                  msg.freePsram, msg.uptimeSeconds,
-                 msg.wifiConnected ? "UP" : "DOWN");
+                 msg.wifiConnected ? "up" : "down");
     }
 
 #if EMBED_APPLET_HAS_MQTT
     static void onMqttConnected(const embed::MqttConnected& msg, void* /*ctx*/) {
-        ESP_LOGI("Monitor", "MQTT CONNECTED to %s", msg.brokerUri.c_str());
+        ESP_LOGI("mon", "mqtt up %s", msg.brokerUri.c_str());
     }
 
     static void onMqttDisconnected(const embed::MqttDisconnected& msg, void* /*ctx*/) {
-        ESP_LOGI("Monitor", "MQTT DISCONNECTED, reason=%u", msg.reason);
+        ESP_LOGI("mon", "mqtt down reason=%u", msg.reason);
     }
 
     static void onMqttMessage(const embed::MqttMessageReceived& msg, void* /*ctx*/) {
-        ESP_LOGD("Monitor", "MQTT MSG: topic=%s len=%u", msg.topic.c_str(), msg.payload.size());
+        ESP_LOGD("mon", "mqtt %s len=%u", msg.topic.c_str(), msg.payload.size());
     }
 #endif
 
@@ -227,7 +228,7 @@ private:
 // ── app_main ────────────────────────────────────────────────────────────
 
 extern "C" void app_main() {
-    ESP_LOGI(TAG, "embed-framework → Cogitor IoT Platform");
+    ESP_LOGI(TAG, "embed-framework %s", esp_app_get_description()->version);
 
     // GPIO 0 is a strapping pin: held at chip RESET → UART download mode.
     // Watch BOOT while the app runs; also accept a hold already in progress.
@@ -259,7 +260,7 @@ extern "C" void app_main() {
         return;
     }
 
-    ESP_LOGI(TAG, "Loading CRT bundle...");
+    ESP_LOGD(TAG, "Loading CRT bundle...");
     ret = esp_crt_bundle_attach(NULL);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to set CA bundle: %s", esp_err_to_name(ret));
@@ -315,7 +316,7 @@ extern "C" void app_main() {
     static char transportPref[8] = {};
     const bool mqttOk = !portal && cogitorCreds && cogitorCreds->isValid();
     if (mqttOk) {
-        ESP_LOGI(TAG, "Cogitor client_id=%s mqtt_uri=%s style=%s",
+        ESP_LOGD(TAG, "Cogitor client_id=%s mqtt_uri=%s style=%s",
                  cogitorCreds->clientId(), cogitorCreds->brokerUri(),
                  cogitorCreds->topicStyle() == cogitor::iot::TopicStyle::Short
                      ? "short"
@@ -371,7 +372,7 @@ extern "C" void app_main() {
 
     registry.createService<MonitorService>();
 
-    ESP_LOGI(TAG, "services=%zu free_heap=%lu portal=%d",
+    ESP_LOGI(TAG, "services=%zu heap=%lu portal=%d",
              registry.count(),
              static_cast<unsigned long>(esp_get_free_heap_size()),
              portal ? 1 : 0);
@@ -397,7 +398,7 @@ extern "C" void app_main() {
             cogitor::iot::registerAppletRpc(*iot);
             cogitor::iot::registerDeviceRpc(*iot);
         }
-        ESP_LOGI(TAG, "boot transport=%s (compiled mqtt=%d coap=%d uart=%d rpc=%d)",
+        ESP_LOGI(TAG, "boot tx=%s mqtt=%d coap=%d uart=%d rpc=%d",
                  transportPref, EMBED_APPLET_HAS_MQTT, EMBED_APPLET_HAS_COAP,
                  EMBED_APPLET_HAS_UART, EMBED_APPLET_HAS_RPC);
     }
@@ -405,7 +406,7 @@ extern "C" void app_main() {
     if (portal) {
         ESP_LOGW(TAG, "CONFIG PORTAL AP=%s → http://192.168.4.1/", wifi->apSsid());
     } else if (mqttOk) {
-        ESP_LOGI(TAG, "running — WiFi+MQTT → Cogitor (%.*s.%.*s)",
+        ESP_LOGI(TAG, "up %.*s.%.*s",
                  static_cast<int>(cogitorCreds->productId().size()),
                  cogitorCreds->productId().data(),
                  static_cast<int>(cogitorCreds->deviceId().size()),

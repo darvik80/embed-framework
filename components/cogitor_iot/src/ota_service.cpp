@@ -17,7 +17,7 @@
 
 namespace cogitor::iot {
 
-static const char* TAG = "Ota";
+static const char* TAG = "ota";
 static constexpr int kHttpBuf = 4096;
 static constexpr uint32_t kTaskStack = 8192;
 static constexpr UBaseType_t kTaskPrio = 5;
@@ -75,7 +75,7 @@ void OtaService::start()
         }
     }
 
-    ESP_LOGI(TAG, "Listening for OTA update/cancel");
+    ESP_LOGD(TAG, "Listening for OTA update/cancel");
 }
 
 void OtaService::stop()
@@ -100,7 +100,7 @@ void OtaService::confirmPendingImage()
     if (esp_ota_get_state_partition(running, &state) != ESP_OK) return;
     if (state != ESP_OTA_IMG_PENDING_VERIFY) return;
 
-    ESP_LOGI(TAG, "OTA image pending verify — marking valid (MQTT up)");
+    ESP_LOGI(TAG, "image valid (session up)");
     esp_ota_mark_app_valid_cancel_rollback();
     embed::noteFirmwareConfirmed();
     if (verifyTimer_) {
@@ -177,7 +177,7 @@ void OtaService::handleUpdate(std::string_view payload)
         return;
     }
 
-    ESP_LOGI(TAG, "OTA update payload (%u bytes): %.*s",
+    ESP_LOGD(TAG, "OTA update payload (%u bytes): %.*s",
              static_cast<unsigned>(payload.size()),
              static_cast<int>(payload.size()), payload.data());
 
@@ -254,7 +254,7 @@ void OtaService::otaTask(void* raw)
 
 void OtaService::report(const char* module, int step, const char* desc)
 {
-    ESP_LOGI(TAG, "progress module=%s step=%d desc=%s", module ? module : "?", step, desc ? desc : "");
+    ESP_LOGD(TAG, "progress module=%s step=%d desc=%s", module ? module : "?", step, desc ? desc : "");
     if (iot_) {
         iot_->publishOtaProgress(module ? module : "main", step, desc ? desc : "", 1);
     }
@@ -280,8 +280,8 @@ bool OtaService::hexEqual(const uint8_t* digest, size_t digestLen, std::string_v
 
 void OtaService::perform(const Firmware& fw)
 {
-    ESP_LOGI(TAG, "Starting OTA %s module=%s url=%s size=%d",
-             fw.version.c_str(), fw.module.c_str(), fw.url.c_str(), fw.size);
+    ESP_LOGI(TAG, "ota %s mod=%s size=%d url=%s",
+             fw.version.c_str(), fw.module.c_str(), fw.size, fw.url.c_str());
     report(fw.module.c_str(), 0, "Starting OTA download");
 
     const esp_partition_t* part = esp_ota_get_next_update_partition(nullptr);
@@ -355,7 +355,7 @@ void OtaService::perform(const Firmware& fw)
     }
 
     http.close();
-    ESP_LOGI(TAG, "Download complete, %d bytes", total);
+    ESP_LOGI(TAG, "ota done %d B", total);
 
     uint8_t digest[32]{};
     if (!sha.finish(digest)) {

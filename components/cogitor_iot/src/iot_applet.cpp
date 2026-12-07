@@ -30,7 +30,7 @@
 
 namespace cogitor::iot {
 
-static constexpr char TAG[] = "IotApplet";
+static constexpr char TAG[] = "iot.app";
 static constexpr char kNvsNs[] = "applets";
 static constexpr char kNvsKey[] = "iot_cfg";
 
@@ -278,7 +278,7 @@ esp_err_t IotApplet::start()
     loadConfig();
     state_ = embed::applet::State::Running;
     applyConfig();
-    ESP_LOGI(TAG,
+    ESP_LOGD(TAG,
              "started"
 #if COGITOR_IOT_HAS_NTP
              " ntp=%d"
@@ -323,7 +323,7 @@ esp_err_t IotApplet::stop()
 {
     state_ = embed::applet::State::Stopped;
     applyConfig();
-    ESP_LOGI(TAG, "stopped (compiled iot features paused)");
+    ESP_LOGD(TAG, "stop (features paused)");
     return ESP_OK;
 }
 
@@ -578,7 +578,7 @@ esp_err_t IotApplet::setConfig(std::string_view json)
         return err;
     }
     applyConfig();
-    ESP_LOGI(TAG, "config applied");
+    ESP_LOGD(TAG, "cfg ok");
     return ESP_OK;
 }
 

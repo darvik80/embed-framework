@@ -10,7 +10,7 @@
 
 namespace embed::lua {
 
-static constexpr char TAG[] = "LuaSource";
+static constexpr char TAG[] = "lua.src";
 
 #if defined(CONFIG_EMBED_LUA_SCRIPT_MAX)
 static constexpr size_t kMax = CONFIG_EMBED_LUA_SCRIPT_MAX;
@@ -124,7 +124,7 @@ esp_err_t sourceEnd()
         return ESP_ERR_INVALID_CRC;
     }
     g_tx = {};
-    ESP_LOGI(TAG, "stored %s", kScriptPath);
+    ESP_LOGD(TAG, "saved %s", kScriptPath);
     return ESP_OK;
 }
 
