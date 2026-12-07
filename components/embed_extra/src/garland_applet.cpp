@@ -13,7 +13,7 @@
 
 namespace embed {
 
-static constexpr char TAG[] = "garland";
+static constexpr char TAG[] = "app.garland";
 static constexpr char kNvsNs[] = "applets";
 static constexpr char kNvsKey[] = "garland_cfg";
 

@@ -23,7 +23,7 @@ extern "C" {
 
 namespace embed {
 
-static constexpr char TAG[] = "lua";
+static constexpr char TAG[] = "app.lua";
 static constexpr char kNvsNs[] = "applets";
 static constexpr char kNvsKey[] = "lua_cfg";
 

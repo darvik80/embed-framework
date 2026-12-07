@@ -26,7 +26,7 @@ extern "C" {
 
 namespace embed::lua {
 
-static constexpr char TAG[] = "lua.bind";
+static constexpr char TAG[] = "app.lua";
 
 namespace {
 

@@ -13,7 +13,7 @@
 
 namespace embed::applet {
 
-static constexpr char TAG[] = "uart";
+static constexpr char TAG[] = "app.uart";
 static constexpr uint32_t kPollUs = 10 * 1000; // 10 ms
 static constexpr uint32_t kRebootDelayMs = 100;
 

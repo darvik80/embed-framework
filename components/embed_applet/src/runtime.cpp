@@ -14,7 +14,7 @@
 
 namespace embed::applet {
 
-static constexpr char TAG[] = "applet";
+static constexpr char TAG[] = "app";
 static constexpr char kNvsNs[] = "applets";
 static constexpr char kNvsAutostart[] = "autostart"; // comma-separated names
 static constexpr char kNvsTransport[] = "transport";

@@ -8,7 +8,7 @@
 
 namespace embed::applet {
 
-static constexpr char TAG[] = "rpc";
+static constexpr char TAG[] = "app.rpc";
 
 esp_err_t RpcApplet::start()
 {

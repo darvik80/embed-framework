@@ -8,7 +8,7 @@
 
 namespace embed::applet {
 
-static constexpr char TAG[] = "applet.fs";
+static constexpr char TAG[] = "app.fs";
 
 esp_err_t mountSpiffsStorage()
 {

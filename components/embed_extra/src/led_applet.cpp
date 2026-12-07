@@ -15,7 +15,7 @@
 
 namespace embed {
 
-static constexpr char TAG[] = "led.app";
+static constexpr char TAG[] = "app.led";
 
 namespace {
 

@@ -30,7 +30,7 @@
 
 namespace cogitor::iot {
 
-static constexpr char TAG[] = "iot.app";
+static constexpr char TAG[] = "app.iot";
 static constexpr char kNvsNs[] = "applets";
 static constexpr char kNvsKey[] = "iot_cfg";
 

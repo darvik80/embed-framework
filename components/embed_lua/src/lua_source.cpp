@@ -10,7 +10,7 @@
 
 namespace embed::lua {
 
-static constexpr char TAG[] = "lua.src";
+static constexpr char TAG[] = "app.lua";
 
 #if defined(CONFIG_EMBED_LUA_SCRIPT_MAX)
 static constexpr size_t kMax = CONFIG_EMBED_LUA_SCRIPT_MAX;

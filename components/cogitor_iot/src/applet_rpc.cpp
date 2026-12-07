@@ -14,7 +14,7 @@
 
 namespace cogitor::iot {
 
-static constexpr char TAG[] = "applet.rpc";
+static constexpr char TAG[] = "app.api";
 
 static AppletExtraHandler g_extraHandler = nullptr;
 static void* g_extraCtx = nullptr;
