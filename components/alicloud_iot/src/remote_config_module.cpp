@@ -27,7 +27,7 @@ bool RemoteConfigModule::subscribeTopics()
     }
 
     subscribed_ = true;
-    ESP_LOGD(TAG, "Subscribed to RemoteConfig topics");
+    ESP_LOGD(TAG, "sub topics");
     return true;
 }
 
@@ -72,7 +72,7 @@ bool RemoteConfigModule::getConfig(const std::string& configScope, const std::st
     free(jsonStr);
 
     if (id < 0) { ESP_LOGE(TAG, "Failed to request config"); return false; }
-    ESP_LOGD(TAG, "Requested config, msg_id=%d", id);
+    ESP_LOGD(TAG, "cfg req id=%d", id);
     return true;
 }
 
@@ -103,7 +103,7 @@ void RemoteConfigModule::handleConfigGetReply(std::string_view payload)
 
     RemoteConfigData config = parseConfigData(payload);
     if (configCb_) configCb_(config, msgId);
-    ESP_LOGD(TAG, "Received config: configId=%s", config.configId.c_str());
+    ESP_LOGD(TAG, "cfg %s", config.configId.c_str());
 }
 
 void RemoteConfigModule::handleConfigPush(std::string_view payload)
@@ -131,7 +131,7 @@ void RemoteConfigModule::handleConfigPush(std::string_view payload)
 
     RemoteConfigData config = parseConfigData(payload);
     if (configCb_) configCb_(config, msgId);
-    ESP_LOGD(TAG, "Received pushed config: configId=%s", config.configId.c_str());
+    ESP_LOGD(TAG, "cfg push %s", config.configId.c_str());
 }
 
 RemoteConfigData RemoteConfigModule::parseConfigData(std::string_view payload)

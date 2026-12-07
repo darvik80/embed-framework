@@ -38,13 +38,13 @@ public:
     virtual void onConnected() {
         ESP_LOGD(moduleName_, "up → subscribe");
         if (!subscribeTopics()) {
-            ESP_LOGE(moduleName_, "Failed to subscribe to topics");
+            ESP_LOGE(moduleName_, "sub fail");
         }
     }
 
     /// Called by AlicloudService when MQTT disconnects. Unsubscribes from topics.
     virtual void onDisconnected() {
-        ESP_LOGW(moduleName_, "MQTT disconnected, unsubscribing from topics");
+        ESP_LOGW(moduleName_, "down → unsub");
         unsubscribeTopics();
     }
 

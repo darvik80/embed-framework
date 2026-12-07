@@ -8,7 +8,7 @@
 #include <cstring>
 #include <type_traits>
 
-static const char* TAG = "embed_unity";
+static const char* TAG = "unity";
 
 namespace {
 

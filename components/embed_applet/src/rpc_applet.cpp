@@ -34,7 +34,7 @@ esp_err_t RpcApplet::start()
     }
 
     state_ = State::Running;
-    ESP_LOGD(TAG, "rpc console ready (cmd via Cogitor when registered)");
+    ESP_LOGD(TAG, "ready");
     return ESP_OK;
 }
 

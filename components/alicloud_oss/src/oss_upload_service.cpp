@@ -39,7 +39,7 @@ void OssUploadService::start()
 
     xTaskCreatePinnedToCore(uploadTaskFunc, "oss_upload", 8192, this, 5, &uploadTask_, 1);
 
-    ESP_LOGD(TAG, "Started — uploading frames to OSS");
+    ESP_LOGD(TAG, "start");
 }
 
 void OssUploadService::stop()
@@ -61,7 +61,7 @@ void OssUploadService::stop()
         queue_ = nullptr;
     }
 
-    ESP_LOGD(TAG, "Stopped");
+    ESP_LOGD(TAG, "stop");
 }
 
 void OssUploadService::onFrameReceived(const CameraFrame& msg, void* ctx)
@@ -87,9 +87,9 @@ void OssUploadService::onFrameReceived(const CameraFrame& msg, void* ctx)
     CameraFrame queued{copy, msg.len, msg.seq, nullptr};
     if (xQueueSend(self->queue_, &queued, 0) != pdTRUE) {
         free(copy);
-        ESP_LOGD(TAG, "Frame queue full — dropped seq=%lu", (unsigned long)msg.seq);
+        ESP_LOGD(TAG, "q full drop seq=%lu", (unsigned long)msg.seq);
     } else {
-        ESP_LOGD(TAG, "Frame queued seq=%lu", (unsigned long)msg.seq);
+        ESP_LOGD(TAG, "q seq=%lu", (unsigned long)msg.seq);
     }
 }
 
@@ -124,7 +124,7 @@ void OssUploadService::uploadTaskFunc(void* arg)
                                              "application/octet-stream", frame.seq);
 
         if (err == ESP_OK) {
-            ESP_LOGD(TAG, "Uploaded %s (%zu B)", key, frame.len);
+            ESP_LOGD(TAG, "put %s %zu B", key, frame.len);
         } else {
             ESP_LOGW(TAG, "Upload failed for %s: %s", key, esp_err_to_name(err));
         }

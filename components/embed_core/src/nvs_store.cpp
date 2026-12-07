@@ -97,7 +97,7 @@ esp_err_t NvsStore::initFlash()
         err = initOne(kFactoryPartition);
         if (err == ESP_OK) {
             g_fctryOk = true;
-            ESP_LOGD(TAG, "fctry ready offset=0x%lx size=%lu",
+            ESP_LOGD(TAG, "fctry 0x%lx size=%lu",
                      static_cast<unsigned long>(fctry->address),
                      static_cast<unsigned long>(fctry->size));
         } else {

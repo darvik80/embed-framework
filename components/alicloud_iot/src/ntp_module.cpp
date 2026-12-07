@@ -26,7 +26,7 @@ bool NtpModule::subscribeTopics()
         ESP_LOGE(TAG, "Failed to subscribe to NTP response");
         return false;
     }
-    ESP_LOGD(TAG, "Subscribed to: %s", responseTopic.c_str());
+    ESP_LOGD(TAG, "sub %s", responseTopic.c_str());
 
     subscribed_ = true;
     requestTimeSync();
@@ -65,7 +65,7 @@ bool NtpModule::requestTimeSync()
         ESP_LOGE(TAG, "Failed to request NTP sync");
         return false;
     }
-    ESP_LOGD(TAG, "Requested NTP sync, msg_id=%d", id);
+    ESP_LOGD(TAG, "sync req id=%d", id);
     return true;
 }
 
@@ -138,7 +138,7 @@ bool NtpModule::setSystemTime(int64_t serverTimeMs)
         ESP_LOGE(TAG, "Failed to set system time");
         return false;
     }
-    ESP_LOGD(TAG, "System time updated to %lld ms", serverTimeMs);
+    ESP_LOGD(TAG, "time %lld ms", serverTimeMs);
     return true;
 }
 

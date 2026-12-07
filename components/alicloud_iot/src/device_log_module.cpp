@@ -22,7 +22,7 @@ bool DeviceLogModule::subscribeTopics()
     if (subscribe(buildTopic("thing/log/post_reply"))        < 0) return false;
 
     subscribed_ = true;
-    ESP_LOGD(TAG, "Subscribed to DeviceLog topics");
+    ESP_LOGD(TAG, "sub topics");
     return true;
 }
 
@@ -68,7 +68,7 @@ bool DeviceLogModule::getLogConfig(const std::string& configScope, const std::st
     free(jsonStr);
 
     if (id < 0) { ESP_LOGE(TAG, "Failed to request log config"); return false; }
-    ESP_LOGD(TAG, "Requested log config, msg_id=%d", id);
+    ESP_LOGD(TAG, "log cfg req id=%d", id);
     return true;
 }
 
@@ -116,7 +116,7 @@ bool DeviceLogModule::reportLogs(const std::vector<DeviceLogEntry>& logs)
     free(jsonStr);
 
     if (id < 0) { ESP_LOGE(TAG, "Failed to report logs"); return false; }
-    ESP_LOGD(TAG, "Reported %zu logs, msg_id=%d", logs.size(), id);
+    ESP_LOGD(TAG, "logs %zu id=%d", logs.size(), id);
     return true;
 }
 
@@ -145,14 +145,14 @@ void DeviceLogModule::handleLogConfigGetReply(std::string_view payload)
 
     LogConfig config = parseLogConfig(payload);
     if (logConfigCb_) logConfigCb_(config);
-    ESP_LOGD(TAG, "Received log config: mode=%d", config.mode);
+    ESP_LOGD(TAG, "log cfg mode=%d", config.mode);
 }
 
 void DeviceLogModule::handleLogConfigPush(std::string_view payload)
 {
     LogConfig config = parseLogConfig(payload);
     if (logConfigCb_) logConfigCb_(config);
-    ESP_LOGD(TAG, "Received pushed log config: mode=%d", config.mode);
+    ESP_LOGD(TAG, "log cfg push mode=%d", config.mode);
 }
 
 void DeviceLogModule::handleLogPostReply(std::string_view payload)
@@ -162,7 +162,7 @@ void DeviceLogModule::handleLogPostReply(std::string_view payload)
     cJSON* codeItem = cJSON_GetObjectItem(root, "code");
     int code = (codeItem && cJSON_IsNumber(codeItem)) ? codeItem->valueint : -1;
     cJSON_Delete(root);
-    if (code == 200) ESP_LOGD(TAG, "Log post successful");
+    if (code == 200) ESP_LOGD(TAG, "log post ok");
     else             ESP_LOGE(TAG, "Log post failed, code=%d", code);
 }
 

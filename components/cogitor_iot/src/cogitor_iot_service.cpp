@@ -57,7 +57,7 @@ void IotService::stop()
     transportConnectedSlot_.disconnect();
     transportDisconnectedSlot_.disconnect();
     transportMessageSlot_.disconnect();
-    ESP_LOGD(TAG, "Stopped");
+    ESP_LOGD(TAG, "stop");
 }
 
 esp_err_t IotService::switchTransport(std::string_view name)

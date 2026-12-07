@@ -19,7 +19,7 @@ void ThingsBoardService::start()
 {
     mqtt_ = embed::ServiceRegistry::instance().getService<embed::MqttService>();
     if (!mqtt_) {
-        ESP_LOGE(TAG, "MqttService not found in registry");
+        ESP_LOGE(TAG, "mqtt missing");
         return;
     }
 
@@ -38,7 +38,7 @@ void ThingsBoardService::stop()
     mqttMessageSlot_.disconnect();
     unsubscribeAll();
     mqtt_ = nullptr;
-    ESP_LOGD(TAG, "Stopped");
+    ESP_LOGD(TAG, "stop");
 }
 
 int ThingsBoardService::publishTelemetry(std::string_view json, int qos)
@@ -134,7 +134,7 @@ int ThingsBoardService::requestAttributes(std::string_view keysJson, int qos)
     int msgId = mqtt_->publish(topic.c_str(), keysJson.data(),
                                static_cast<int>(keysJson.size()), qos);
     if (msgId >= 0) {
-        ESP_LOGD(TAG, "attribute request id=%lu msgId=%d",
+        ESP_LOGD(TAG, "attr req id=%lu mid=%d",
                  static_cast<unsigned long>(id), msgId);
     }
     return msgId;
@@ -171,8 +171,9 @@ int ThingsBoardService::requestAttributes(const AttributeRequestBuilder& request
     int msgId = mqtt_->publish(topic.c_str(), json.data(),
                                static_cast<int>(json.size()), qos);
     if (msgId >= 0) {
-        ESP_LOGD(TAG, "attribute request id=%lu payload=%s",
-                 static_cast<unsigned long>(outRequestId), json.c_str());
+        ESP_LOGD(TAG, "attr req id=%lu len=%u",
+                 static_cast<unsigned long>(outRequestId),
+                 static_cast<unsigned>(json.size()));
     }
     return msgId;
 }
@@ -214,7 +215,7 @@ void ThingsBoardService::subscribeAll()
     mqtt_->subscribe(topics_.attributesResponseSubscribe().c_str(), 1);
     mqtt_->subscribe(topics_.rpcRequestSubscribe().c_str(), 1);
     subscribed_ = true;
-    ESP_LOGD(TAG, "Subscribed: attributes + attr responses + RPC requests");
+    ESP_LOGD(TAG, "sub attrs+rpc");
 }
 
 void ThingsBoardService::unsubscribeAll()
@@ -262,7 +263,7 @@ void ThingsBoardService::handleMessage(std::string_view topic, std::string_view 
         AttributeResponse res{};
         res.requestId = Topics::parseTrailingId(topic);
         res.payload.assign(payload.data(), payload.size());
-        ESP_LOGD(TAG, "attribute response id=%lu len=%u",
+        ESP_LOGD(TAG, "attr rsp id=%lu len=%u",
                  static_cast<unsigned long>(res.requestId),
                  static_cast<unsigned>(res.payload.size()));
         onAttributeResponse.emit(res);
@@ -272,7 +273,7 @@ void ThingsBoardService::handleMessage(std::string_view topic, std::string_view 
     if (Topics::isAttributeUpdate(topic)) {
         AttributeUpdate upd{};
         upd.payload.assign(payload.data(), payload.size());
-        ESP_LOGD(TAG, "shared attribute update len=%u",
+        ESP_LOGD(TAG, "shared upd len=%u",
                  static_cast<unsigned>(upd.payload.size()));
         onAttributeUpdate.emit(upd);
         return;

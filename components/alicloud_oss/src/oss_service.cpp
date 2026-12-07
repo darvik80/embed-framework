@@ -21,7 +21,7 @@ void OssService::start() {
         ESP_LOGE(TAG, "Failed to create OSS client: %s", esp_err_to_name(err));
         return;
     }
-    ESP_LOGD(TAG, "Initialized — region=%s bucket=%s",
+    ESP_LOGD(TAG, "init region=%s bucket=%s",
              CONFIG_EMBED_OSS_REGION, CONFIG_EMBED_OSS_BUCKET);
 }
 
@@ -30,7 +30,7 @@ void OssService::stop() {
         alicloud_oss_destroy(client_);
         client_ = nullptr;
     }
-    ESP_LOGD(TAG, "Stopped");
+    ESP_LOGD(TAG, "stop");
 }
 
 // ── putObject (buffer) ────────────────────────────────────────────────────
@@ -114,7 +114,7 @@ esp_err_t OssService::putObjectStream(const char* key, size_t totalSize,
     alicloud_oss_writer_close(writer);
 
     const bool ok = (err == ESP_OK);
-    ESP_LOGD(TAG, "putObjectStream '%s' %zu B — %s", key, totalSent, ok ? "OK" : "FAIL");
+    ESP_LOGD(TAG, "put %s %zu B %s", key, totalSent, ok ? "ok" : "fail");
     OssUploadComplete msg{ok, ok ? uint16_t{200} : uint16_t{0},
                           static_cast<uint32_t>(totalSent), requestId};
     onUploadComplete.emit(msg);
@@ -192,8 +192,8 @@ esp_err_t OssService::getObjectStream(const char* key, Consumer consumer,
 
     // reader_read returning ESP_OK with readLen==0 means EOF — that's success.
     if (err == ESP_OK || (err == ESP_OK && total > 0)) err = ESP_OK;
-    ESP_LOGD(TAG, "getObjectStream '%s' read %zu B — %s",
-             key, total, err == ESP_OK ? "OK" : "FAIL");
+    ESP_LOGD(TAG, "get %s %zu B %s",
+             key, total, err == ESP_OK ? "ok" : "fail");
     return err;
 }
 
@@ -204,7 +204,7 @@ esp_err_t OssService::deleteObject(const char* key, uint32_t requestId) {
 
     esp_err_t err = alicloud_oss_delete_object(client_, key);
     const bool ok = (err == ESP_OK);
-    ESP_LOGD(TAG, "deleteObject '%s' — %s", key, ok ? "OK" : "FAIL");
+    ESP_LOGD(TAG, "del %s %s", key, ok ? "ok" : "fail");
     OssDeleteComplete msg{ok, ok ? uint16_t{204} : uint16_t{0}, requestId};
     onDeleteComplete.emit(msg);
     return err;

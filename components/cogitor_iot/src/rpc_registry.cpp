@@ -128,7 +128,7 @@ bool RpcRegistry::add(const char* method,
     e.paramCount = paramCount;
     e.handler = handler;
     e.ctx = ctx;
-    ESP_LOGD(TAG, "registered RPC '%s' (%u params)", method, paramCount);
+    ESP_LOGD(TAG, "rpc +%s n=%u", method, paramCount);
     return true;
 }
 
@@ -146,7 +146,7 @@ bool RpcRegistry::remove(const char* method)
         }
         --count_;
         methods_[count_] = {};
-        ESP_LOGD(TAG, "removed RPC '%s'", method);
+        ESP_LOGD(TAG, "rpc -%s", method);
         return true;
     }
     return false;

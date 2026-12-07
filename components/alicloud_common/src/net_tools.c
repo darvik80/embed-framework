@@ -974,18 +974,18 @@ char* http_headers_to_string(const http_headers_t* hh)
 void http_headers_dump(const http_headers_t* hh)
 {
     if (!hh) {
-        ESP_LOGW("HTTP_HEADERS", "Headers list is NULL");
+        ESP_LOGW("http.hdr", "null");
         return;
     }
 
     if (hh->count == 0) {
-        ESP_LOGD("HTTP_HEADERS", "No headers");
+        ESP_LOGD("http.hdr", "empty");
         return;
     }
 
-    ESP_LOGD("HTTP_HEADERS", "Total headers: %zu", hh->count);
+    ESP_LOGD("http.hdr", "n=%zu", hh->count);
     for (size_t i = 0; i < hh->count; i++) {
-        ESP_LOGD("HTTP_HEADERS", "  [%zu] %s: %s", 
+        ESP_LOGD("http.hdr", "  [%zu] %s: %s", 
                  i, 
                  hh->headers[i].name ? hh->headers[i].name : "(null)",
                  hh->headers[i].value ? hh->headers[i].value : "(null)");

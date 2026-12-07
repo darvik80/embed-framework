@@ -75,7 +75,7 @@ void OtaService::start()
         }
     }
 
-    ESP_LOGD(TAG, "Listening for OTA update/cancel");
+    ESP_LOGD(TAG, "listen ota");
 }
 
 void OtaService::stop()
@@ -177,9 +177,8 @@ void OtaService::handleUpdate(std::string_view payload)
         return;
     }
 
-    ESP_LOGD(TAG, "OTA update payload (%u bytes): %.*s",
-             static_cast<unsigned>(payload.size()),
-             static_cast<int>(payload.size()), payload.data());
+    ESP_LOGD(TAG, "ota payload %u B",
+             static_cast<unsigned>(payload.size()));
 
     Firmware fw;
     if (!parseFirmware(payload, fw)) {
@@ -254,7 +253,7 @@ void OtaService::otaTask(void* raw)
 
 void OtaService::report(const char* module, int step, const char* desc)
 {
-    ESP_LOGD(TAG, "progress module=%s step=%d desc=%s", module ? module : "?", step, desc ? desc : "");
+    ESP_LOGD(TAG, "progress %s step=%d %s", module ? module : "?", step, desc ? desc : "");
     if (iot_) {
         iot_->publishOtaProgress(module ? module : "main", step, desc ? desc : "", 1);
     }

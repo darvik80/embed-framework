@@ -11,11 +11,11 @@ void AlicloudService::start()
     // Retrieve MqttService from the registry
     mqtt_ = embed::ServiceRegistry::instance().getService<embed::MqttService>();
     if (!mqtt_) {
-        ESP_LOGE(TAG, "MqttService not found in registry!");
+        ESP_LOGE(TAG, "mqtt missing");
         return;
     }
 
-    ESP_LOGD(TAG, "Creating Alink modules");
+    ESP_LOGD(TAG, "create modules");
 
     things_        = std::make_unique<ThingsModule>(*mqtt_, productKey_, deviceName_);
     ota_           = std::make_unique<OtaModule>(*mqtt_, productKey_, deviceName_, "1.0.0");
@@ -30,7 +30,7 @@ void AlicloudService::start()
     mqttDisconnectedSlot_.connect(mqtt_->onDisconnected);
     mqttMessageSlot_.connect(mqtt_->onMessage);
 
-    ESP_LOGD(TAG, "Started — waiting for MQTT connection");
+    ESP_LOGD(TAG, "start (wait mqtt)");
 }
 
 void AlicloudService::stop()
@@ -50,7 +50,7 @@ void AlicloudService::stop()
     networkStatus_.reset();
 
     mqtt_ = nullptr;
-    ESP_LOGD(TAG, "Stopped");
+    ESP_LOGD(TAG, "stop");
 }
 
 void AlicloudService::onMqttConnected(const embed::MqttConnected& /*msg*/, void* ctx)

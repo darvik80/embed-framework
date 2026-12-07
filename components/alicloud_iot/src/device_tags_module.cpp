@@ -22,7 +22,7 @@ bool DeviceTagsModule::subscribeTopics()
     if (subscribe(buildTopic("thing/deviceinfo/delete_reply")) < 0) return false;
 
     subscribed_ = true;
-    ESP_LOGD(TAG, "Subscribed to DeviceTags topics");
+    ESP_LOGD(TAG, "sub topics");
     return true;
 }
 
@@ -75,7 +75,7 @@ bool DeviceTagsModule::submitTags(const std::vector<DeviceTag>& tags)
     free(jsonStr);
 
     if (id < 0) { ESP_LOGE(TAG, "Failed to submit tags"); return false; }
-    ESP_LOGD(TAG, "Submitted %zu tags, msg_id=%d", tags.size(), id);
+    ESP_LOGD(TAG, "tags +%zu id=%d", tags.size(), id);
     return true;
 }
 
@@ -109,7 +109,7 @@ bool DeviceTagsModule::queryTags(const std::vector<std::string>& attrKeys)
     free(jsonStr);
 
     if (id < 0) { ESP_LOGE(TAG, "Failed to query tags"); return false; }
-    ESP_LOGD(TAG, "Queried %zu tag keys, msg_id=%d", attrKeys.size(), id);
+    ESP_LOGD(TAG, "tags ?%zu id=%d", attrKeys.size(), id);
     return true;
 }
 
@@ -148,7 +148,7 @@ bool DeviceTagsModule::deleteTags(const std::vector<std::string>& attrKeys)
     free(jsonStr);
 
     if (id < 0) { ESP_LOGE(TAG, "Failed to delete tags"); return false; }
-    ESP_LOGD(TAG, "Deleted %zu tags, msg_id=%d", attrKeys.size(), id);
+    ESP_LOGD(TAG, "tags -%zu id=%d", attrKeys.size(), id);
     return true;
 }
 
@@ -171,7 +171,7 @@ void DeviceTagsModule::handleTagUpdateReply(std::string_view payload)
     cJSON* codeItem = cJSON_GetObjectItem(root, "code");
     int code = (codeItem && cJSON_IsNumber(codeItem)) ? codeItem->valueint : -1;
     cJSON_Delete(root);
-    if (code == 200) ESP_LOGD(TAG, "Tag update successful");
+    if (code == 200) ESP_LOGD(TAG, "tag update ok");
     else             ESP_LOGE(TAG, "Tag update failed, code=%d", code);
 }
 
@@ -206,7 +206,7 @@ void DeviceTagsModule::handleTagQueryReply(std::string_view payload)
     cJSON_Delete(root);
 
     if (tagQueryCb_) tagQueryCb_(tags, msgId);
-    ESP_LOGD(TAG, "Received %zu tags", tags.size());
+    ESP_LOGD(TAG, "tags %zu", tags.size());
 }
 
 void DeviceTagsModule::handleTagDeleteReply(std::string_view payload)
@@ -216,7 +216,7 @@ void DeviceTagsModule::handleTagDeleteReply(std::string_view payload)
     cJSON* codeItem = cJSON_GetObjectItem(root, "code");
     int code = (codeItem && cJSON_IsNumber(codeItem)) ? codeItem->valueint : -1;
     cJSON_Delete(root);
-    if (code == 200) ESP_LOGD(TAG, "Tag delete successful");
+    if (code == 200) ESP_LOGD(TAG, "tag delete ok");
     else             ESP_LOGE(TAG, "Tag delete failed, code=%d", code);
 }
 

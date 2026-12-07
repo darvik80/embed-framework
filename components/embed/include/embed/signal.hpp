@@ -48,7 +48,7 @@ public:
     void emit(const M& msg) {
         esp_err_t err = EventLoop::instance().post<M>(base_, kEventId, msg);
         if (err != ESP_OK) {
-            ESP_LOGW("Signal", "post failed (%s) — message dropped", esp_err_to_name(err));
+            ESP_LOGW("signal", "post fail %s (drop)", esp_err_to_name(err));
         }
     }
 

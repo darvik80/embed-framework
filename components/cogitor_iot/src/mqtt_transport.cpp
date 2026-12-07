@@ -16,7 +16,7 @@ void MqttTransport::start()
 {
     mqtt_ = embed::ServiceRegistry::instance().getService<embed::MqttService>();
     if (!mqtt_) {
-        ESP_LOGE(TAG, "MqttService not found in registry");
+        ESP_LOGE(TAG, "mqtt missing");
         return;
     }
     mqttConnectedSlot_.connect(mqtt_->onConnected);

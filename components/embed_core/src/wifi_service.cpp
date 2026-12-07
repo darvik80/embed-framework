@@ -172,7 +172,7 @@ esp_err_t WifiService::initWifiSdk() {
             ESP_LOGE(TAG, "ap start: %s", esp_err_to_name(ret));
             return ret;
         }
-        ESP_LOGW(TAG, "SoftAP ssid=%s http://192.168.4.1/", ssid);
+        ESP_LOGI(TAG, "softap ssid=%s http://192.168.4.1/", ssid);
         wifiInitialized_ = true;
         return ESP_OK;
     }
@@ -232,7 +232,7 @@ void WifiService::processWifiEvent(int32_t event_id, void* event_data) {
     switch (event_id) {
     case WIFI_EVENT_AP_START:
         if (softAp_) {
-            ESP_LOGI(TAG, "softap ssid=%s http://192.168.4.1/", apSsid());
+            ESP_LOGD(TAG, "softap up ssid=%s", apSsid());
             WifiConnected msg{};
             msg.ip.assign("192.168.4.1", 11);
             onConnected.emit(msg);

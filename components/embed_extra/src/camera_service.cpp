@@ -87,7 +87,7 @@ void CameraService::stop() {
         captureTask_ = nullptr;
     }
     esp_camera_deinit();
-    ESP_LOGD(TAG, "Camera stopped");
+    ESP_LOGD(TAG, "stop");
 }
 
 // ── Capture task ──────────────────────────────────────────────────────────
@@ -104,7 +104,7 @@ void CameraService::captureTaskFunc(void* arg) {
 
         // Zero-copy: pass PSRAM buffer directly (CAMERA_FB_IN_PSRAM)
         CameraFrame msg{fb->buf, fb->len, self->seq_++, fb};
-        ESP_LOGD(TAG, "Frame seq=%lu len=%zu", (unsigned long)msg.seq, msg.len);
+        ESP_LOGD(TAG, "frame seq=%lu len=%zu", (unsigned long)msg.seq, msg.len);
         self->onFrame.emit(msg);
 
         vTaskDelay(pdMS_TO_TICKS(CONFIG_EMBED_CAMERA_CAPTURE_INTERVAL_MS));

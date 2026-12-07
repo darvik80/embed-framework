@@ -39,7 +39,7 @@ OtaModule::OtaModule(embed::MqttService& mqtt,
     , currentVersion_(std::move(currentVersion))
     , moduleName_(std::move(moduleName))
 {
-    ESP_LOGD(TAG, "OtaModule initialized, version: %s", currentVersion_.c_str());
+    ESP_LOGD(TAG, "init ver=%s", currentVersion_.c_str());
 }
 
 OtaModule::~OtaModule()
@@ -79,7 +79,7 @@ bool OtaModule::reportVersion()
         ESP_LOGE(TAG, "Failed to report version");
         return false;
     }
-    ESP_LOGD(TAG, "Reported version: %s", currentVersion_.c_str());
+    ESP_LOGD(TAG, "report ver=%s", currentVersion_.c_str());
     return true;
 }
 
@@ -90,9 +90,9 @@ void OtaModule::checkRollbackState(std::function<bool()> diagnosticFn)
     if (esp_ota_get_state_partition(running, &state) != ESP_OK) return;
     if (state != ESP_OTA_IMG_PENDING_VERIFY) return;
 
-    ESP_LOGD(TAG, "OTA image pending verification");
+    ESP_LOGD(TAG, "image pending");
     if (diagnosticFn && diagnosticFn()) {
-        ESP_LOGD(TAG, "Diagnostics passed, confirming image");
+        ESP_LOGD(TAG, "diag ok → confirm");
         esp_ota_mark_app_valid_cancel_rollback();
         reportVersion();
     } else {
@@ -129,7 +129,7 @@ bool OtaModule::queryFirmware()
         ESP_LOGE(TAG, "Failed to query firmware");
         return false;
     }
-    ESP_LOGD(TAG, "Sent firmware query, msg_id=%d", id);
+    ESP_LOGD(TAG, "fw query id=%d", id);
     return true;
 }
 
@@ -178,7 +178,7 @@ std::string OtaModule::buildOtaTopic(const std::string& suffix) const
 
 void OtaModule::handleFirmwareUpgrade(std::string_view payload)
 {
-    ESP_LOGD(TAG, "Received firmware upgrade push");
+    ESP_LOGD(TAG, "fw push");
 
     cJSON* root = cJSON_ParseWithLength(payload.data(), payload.size());
     if (!root) { ESP_LOGE(TAG, "Failed to parse upgrade JSON"); return; }
@@ -207,7 +207,7 @@ void OtaModule::handleFirmwareUpgrade(std::string_view payload)
 
 void OtaModule::handleFirmwareGetReply(std::string_view payload)
 {
-    ESP_LOGD(TAG, "Received firmware query reply");
+    ESP_LOGD(TAG, "fw reply");
 
     cJSON* root = cJSON_ParseWithLength(payload.data(), payload.size());
     if (!root) { ESP_LOGE(TAG, "Failed to parse get_reply JSON"); return; }
@@ -220,7 +220,7 @@ void OtaModule::handleFirmwareGetReply(std::string_view payload)
 
     cJSON* dataItem = cJSON_GetObjectItemCaseSensitive(root, "data");
     if (!cJSON_IsObject(dataItem) || cJSON_GetArraySize(dataItem) == 0) {
-        ESP_LOGD(TAG, "No firmware update available");
+        ESP_LOGD(TAG, "fw none");
         cJSON_Delete(root);
         return;
     }
@@ -414,7 +414,7 @@ void OtaModule::performOtaUpdate(const OtaFirmwareInfo& firmware)
     }
 
     reportProgress(100, "OTA update complete, rebooting");
-    ESP_LOGD(TAG, "OTA successful, restarting");
+    ESP_LOGD(TAG, "ota ok → reboot");
     esp_restart();
 }
 
@@ -460,7 +460,7 @@ void OtaModule::reportProgress(int step, const std::string& description)
 
     publish(topic, jsonStr);
     free(jsonStr);
-    ESP_LOGD(TAG, "OTA progress: step=%d, desc=%s", step, description.c_str());
+    ESP_LOGD(TAG, "progress step=%d %s", step, description.c_str());
 }
 
 } // namespace alicloud::iot

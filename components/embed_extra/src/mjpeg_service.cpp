@@ -78,7 +78,7 @@ void MjpegService::stop() {
         queue_ = nullptr;
     }
 
-    ESP_LOGD(TAG, "MJPEG server stopped");
+    ESP_LOGD(TAG, "stop");
 }
 
 // ── Slot callback (EventLoop task context) ────────────────────────────────
@@ -94,7 +94,7 @@ void MjpegService::onFrameReceived(const CameraFrame& msg, void* ctx) {
     if (xQueueSend(self->queue_, &msg, 0) != pdTRUE) {
         if (msg.fb) esp_camera_fb_return(msg.fb);
         else free(msg.data);
-        ESP_LOGD(TAG, "Frame queue full — dropped seq=%lu", (unsigned long)msg.seq);
+        ESP_LOGD(TAG, "q full drop seq=%lu", (unsigned long)msg.seq);
     }
 }
 
@@ -153,7 +153,7 @@ esp_err_t MjpegService::streamHandler(httpd_req_t* req) {
 
     // Terminate chunked response
     httpd_resp_send_chunk(req, nullptr, 0);
-    ESP_LOGD(TAG, "Client disconnected");
+    ESP_LOGD(TAG, "client down");
     return res;
 }
 

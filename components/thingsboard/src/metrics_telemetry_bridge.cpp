@@ -23,7 +23,7 @@ void MetricsTelemetryBridge::start()
     }
 
     metricsSlot_.connect(metrics->onMetricsCollected);
-    ESP_LOGD(TAG, "Bridging MetricsService → ThingsBoard telemetry");
+    ESP_LOGD(TAG, "bridge metrics");
 }
 
 void MetricsTelemetryBridge::stop()

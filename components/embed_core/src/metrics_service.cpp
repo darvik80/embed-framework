@@ -26,7 +26,7 @@ MetricsService::~MetricsService() {
 
 void MetricsService::start() {
     intervalMs_ = CONFIG_EMBED_METRICS_INTERVAL_MS;
-    ESP_LOGD(TAG, "Starting MetricsService (interval=%lums)",
+    ESP_LOGD(TAG, "start interval=%lums",
              static_cast<unsigned long>(intervalMs_));
 
     bootTimeUs_ = esp_timer_get_time();
@@ -105,7 +105,7 @@ bool MetricsService::registerCustomMetric(const char* name, CustomMetricCallback
     entry.context = ctx;
     customMetricsCount_++;
 
-    ESP_LOGD(TAG, "Registered custom metric '%s' [%d/%d]",
+    ESP_LOGD(TAG, "metric +%s [%d/%d]",
              name, customMetricsCount_, EMBED_MAX_CUSTOM_METRICS);
     return true;
 }

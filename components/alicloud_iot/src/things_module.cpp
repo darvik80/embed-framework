@@ -17,7 +17,7 @@ ThingsModule::ThingsModule(embed::MqttService& mqtt,
 void ThingsModule::addServiceInvokeCallback(const std::string& method, ServiceInvokeCallback cb)
 {
     serviceInvokeCbs_[method] = std::move(cb);
-    ESP_LOGD(TAG, "Registered service callback for method: %s", method.c_str());
+    ESP_LOGD(TAG, "cb +%s", method.c_str());
 }
 
 void ThingsModule::removeServiceInvokeCallback(const std::string& method)
@@ -25,7 +25,7 @@ void ThingsModule::removeServiceInvokeCallback(const std::string& method)
     auto it = serviceInvokeCbs_.find(method);
     if (it != serviceInvokeCbs_.end()) {
         serviceInvokeCbs_.erase(it);
-        ESP_LOGD(TAG, "Removed service callback for method: %s", method.c_str());
+        ESP_LOGD(TAG, "cb -%s", method.c_str());
     }
 }
 
@@ -54,7 +54,7 @@ bool ThingsModule::subscribeTopics()
     }
 
     subscribed_ = true;
-    ESP_LOGD(TAG, "Subscribed to Things topics");
+    ESP_LOGD(TAG, "sub topics");
     return true;
 }
 
@@ -113,7 +113,7 @@ bool ThingsModule::reportProperties(const std::unordered_map<std::string, Proper
         ESP_LOGE(TAG, "Failed to publish properties");
         return false;
     }
-    ESP_LOGD(TAG, "Reported properties, msg_id=%d", id);
+    ESP_LOGD(TAG, "props id=%d", id);
     return true;
 }
 
@@ -147,7 +147,7 @@ bool ThingsModule::postEvent(const std::string& event_id, const EventData& event
         ESP_LOGE(TAG, "Failed to post event %s", event_id.c_str());
         return false;
     }
-    ESP_LOGD(TAG, "Posted event %s, msg_id=%d", event_id.c_str(), id);
+    ESP_LOGD(TAG, "event %s id=%d", event_id.c_str(), id);
     return true;
 }
 
@@ -174,7 +174,7 @@ bool ThingsModule::getDesiredProperties(const std::vector<std::string>& property
         ESP_LOGE(TAG, "Failed to get desired properties");
         return false;
     }
-    ESP_LOGD(TAG, "Requested desired properties, msg_id=%d", id);
+    ESP_LOGD(TAG, "desired req id=%d", id);
     return true;
 }
 
@@ -206,7 +206,7 @@ bool ThingsModule::deleteDesiredProperties(const std::unordered_map<std::string,
         ESP_LOGE(TAG, "Failed to delete desired properties");
         return false;
     }
-    ESP_LOGD(TAG, "Deleted desired properties, msg_id=%d", id);
+    ESP_LOGD(TAG, "desired del id=%d", id);
     return true;
 }
 
@@ -228,7 +228,7 @@ void ThingsModule::sendPropertySetResponse(const std::string& message_id, int co
 
     publish(buildTopic("thing/service/property/set_reply"), jsonStr);
     free(jsonStr);
-    ESP_LOGD(TAG, "Sent property set response: code=%d", code);
+    ESP_LOGD(TAG, "prop rsp %d", code);
 }
 
 void ThingsModule::sendServiceResponse(const std::string& message_id, const ServiceResponse& response)
@@ -265,7 +265,7 @@ void ThingsModule::sendServiceResponse(const std::string& message_id, const Serv
 
     publish(buildTopic("thing/service/property/set_reply"), jsonStr);
     free(jsonStr);
-    ESP_LOGD(TAG, "Sent service response: code=%d", response.code);
+    ESP_LOGD(TAG, "svc rsp %d", response.code);
 }
 
 void ThingsModule::handleMqttData(std::string_view topic, const char* data, int data_len)
@@ -389,7 +389,7 @@ void ThingsModule::handleDesiredPropertyDelete(std::string_view payload)
 {
     ServiceResponse resp = parseResponse(payload);
     if (resp.code == 200)
-        ESP_LOGD(TAG, "Desired properties deleted successfully");
+        ESP_LOGD(TAG, "desired deleted");
     else
         ESP_LOGE(TAG, "Failed to delete desired properties: code=%d", resp.code);
 }

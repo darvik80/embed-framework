@@ -132,7 +132,7 @@ esp_err_t UartApplet::start()
     }
 
     state_ = State::Running;
-    ESP_LOGD(TAG, "console on UART%d @ %d", static_cast<int>(kPort), kBaud);
+    ESP_LOGD(TAG, "uart%d @ %d", static_cast<int>(kPort), kBaud);
     return ESP_OK;
 }
 

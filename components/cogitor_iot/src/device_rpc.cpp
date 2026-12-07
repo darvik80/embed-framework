@@ -163,7 +163,7 @@ void registerDeviceRpc(IotService& iot)
     rpc.add("export_credentials", kExportCreds, onExportCredentials, nullptr,
             "Export credentials JSON (secrets=true includes token)");
 
-    ESP_LOGD(TAG, "device RPC registered (%u + rpc-list)", rpc.count());
+    ESP_LOGD(TAG, "rpc +%u", rpc.count());
 }
 
 } // namespace cogitor::iot

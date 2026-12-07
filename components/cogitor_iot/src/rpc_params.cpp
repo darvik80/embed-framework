@@ -9,7 +9,7 @@
 
 #if __has_include("esp_log.h")
 #include "esp_log.h"
-#define CI_LOGE(...) ESP_LOGE("RpcParams", __VA_ARGS__)
+#define CI_LOGE(...) ESP_LOGE("rpc.par", __VA_ARGS__)
 #else
 #define CI_LOGE(...) ((void)0)
 #endif
@@ -180,7 +180,7 @@ bool parseRpcRequest(std::string_view payload, RpcRequest& out)
         if (printed) {
             const size_t n = std::strlen(printed);
             if (n > decltype(out.params)::capacity()) {
-                CI_LOGE("params truncated (%u > %u) — drop RPC",
+                CI_LOGE("truncated %u>%u — drop",
                         static_cast<unsigned>(n),
                         static_cast<unsigned>(decltype(out.params)::capacity()));
                 free(printed);

@@ -41,7 +41,7 @@ static const char* s_additional_headers[] = {
 #define OSS_ALGORITHM            "OSS4-HMAC-SHA256"
 #define OSS_REQUEST_TYPE         "aliyun_v4_request"
 
-static const char *TAG = "OSS_AUTH";
+static const char *TAG = "oss.auth";
 
 // ============================================================================
 // Helper Functions

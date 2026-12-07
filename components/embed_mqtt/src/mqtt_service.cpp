@@ -264,7 +264,7 @@ esp_err_t MqttService::initMqttClient() {
         props.topic_alias_maximum = CONFIG_EMBED_MQTT_TOPIC_ALIAS_MAX;
         esp_err_t aliasErr = esp_mqtt5_client_set_connect_property(client_, &props);
         if (aliasErr != ESP_OK) {
-            ESP_LOGW(TAG, "Topic alias max %d rejected: %s",
+            ESP_LOGW(TAG, "alias max %d reject: %s",
                      CONFIG_EMBED_MQTT_TOPIC_ALIAS_MAX, esp_err_to_name(aliasErr));
         } else {
             ESP_LOGD(TAG, "mqtt5 alias max=%d",
@@ -281,7 +281,7 @@ esp_err_t MqttService::initMqttClient() {
             aliasTable_->mutex = xSemaphoreCreateMutex();
         }
         if (!aliasTable_ || !aliasTable_->mutex) {
-            ESP_LOGW(TAG, "Outbound topic aliases unavailable (out of memory)");
+            ESP_LOGW(TAG, "alias OOM");
             delete aliasTable_;
             aliasTable_ = nullptr;
         }
@@ -416,7 +416,7 @@ void MqttService::processMqttEvent(int32_t event_id, void* event_data) {
 int MqttService::publish(const char* topic, const char* data, int len,
                          int qos, bool retain) {
     if (!client_) {
-        ESP_LOGE(TAG, "MQTT client not available");
+        ESP_LOGE(TAG, "no client");
         return -1;
     }
 #if defined(CONFIG_MQTT_PROTOCOL_5) && defined(CONFIG_EMBED_MQTT_PROTOCOL_5) && \
@@ -427,7 +427,7 @@ int MqttService::publish(const char* topic, const char* data, int len,
 #endif
     int msgId = esp_mqtt_client_publish(client_, topic, data, len, qos, retain);
     if (msgId < 0) {
-        ESP_LOGE(TAG, "Failed to publish to %s", topic);
+        ESP_LOGE(TAG, "pub fail %s", topic);
     }
     return msgId;
 }
@@ -466,7 +466,7 @@ int MqttService::publishWithAlias(const char* topic, const char* data, int len,
             if (slot.registerAlias) {
                 table.map.reject(slot.alias);
             }
-            ESP_LOGW(TAG, "Broker refused topic alias %u, publishing full topics",
+            ESP_LOGW(TAG, "alias %u refused → full topic",
                      static_cast<unsigned>(slot.alias));
         }
     }
@@ -479,7 +479,7 @@ int MqttService::publishWithAlias(const char* topic, const char* data, int len,
 
     xSemaphoreGive(table.mutex);
     if (msgId < 0) {
-        ESP_LOGE(TAG, "Failed to publish to %s", topic);
+        ESP_LOGE(TAG, "pub fail %s", topic);
     }
     return msgId;
 }
@@ -487,24 +487,24 @@ int MqttService::publishWithAlias(const char* topic, const char* data, int len,
 
 int MqttService::subscribe(const char* topic, int qos) {
     if (!client_) {
-        ESP_LOGE(TAG, "MQTT client not available");
+        ESP_LOGE(TAG, "no client");
         return -1;
     }
     int msgId = esp_mqtt_client_subscribe(client_, topic, qos);
     if (msgId < 0) {
-        ESP_LOGE(TAG, "Failed to subscribe to %s", topic);
+        ESP_LOGE(TAG, "sub fail %s", topic);
     }
     return msgId;
 }
 
 int MqttService::unsubscribe(const char* topic) {
     if (!client_) {
-        ESP_LOGE(TAG, "MQTT client not available");
+        ESP_LOGE(TAG, "no client");
         return -1;
     }
     int msgId = esp_mqtt_client_unsubscribe(client_, topic);
     if (msgId < 0) {
-        ESP_LOGE(TAG, "Failed to unsubscribe from %s", topic);
+        ESP_LOGE(TAG, "unsub fail %s", topic);
     }
     return msgId;
 }

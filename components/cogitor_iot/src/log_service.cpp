@@ -175,7 +175,7 @@ void LogService::start()
     esp_timer_create(&args, &flushTimer_);
     esp_timer_start_periodic(flushTimer_, kFlushIntervalUs);
 
-    ESP_LOGD(TAG, "Started — forwarding logs to MQTT (min level=%d)", minLevel_);
+    ESP_LOGD(TAG, "start minlvl=%d", minLevel_);
 }
 
 void LogService::stop()

@@ -46,7 +46,7 @@ constexpr char TAG[] = "main";
 bool tryPortalUartRestore(uint32_t waitMs)
 {
     if (!cogitor::iot::deviceSettingsBackupPresent()) {
-        ESP_LOGW(TAG, "portal: no settings backup — SoftAP only");
+        ESP_LOGW(TAG, "portal: no backup");
         return false;
     }
 
@@ -58,7 +58,7 @@ bool tryPortalUartRestore(uint32_t waitMs)
         }
     }
 
-    ESP_LOGW(TAG, "portal: send !RESTORE via UART within %lums (backup present)",
+    ESP_LOGW(TAG, "portal: !RESTORE in %lums",
              static_cast<unsigned long>(waitMs));
     const char* prompt = "!RESTORE to recover wifi/cogitor backup\r\n";
     uart_write_bytes(kPort, prompt, std::strlen(prompt));
@@ -102,7 +102,7 @@ bool tryPortalUartRestore(uint32_t waitMs)
         uart_driver_delete(kPort);
     }
     if (ok) {
-        ESP_LOGW(TAG, "backup restored — rebooting");
+        ESP_LOGW(TAG, "backup ok → reboot");
         esp_restart();
     }
     return false;
@@ -139,12 +139,12 @@ void resolveTransportPref(char* out, size_t outLen, const cogitor::iot::CogitorC
     }
 #if EMBED_APPLET_HAS_COAP && EMBED_APPLET_HAS_MQTT
     if (std::strcmp(out, "coap") == 0 && !creds.hasDtlsPsk()) {
-        ESP_LOGW(TAG, "NVS/Kconfig want coap but no DTLS-PSK — falling back to mqtt");
+        ESP_LOGW(TAG, "coap wanted, no psk → mqtt");
         std::snprintf(out, outLen, "mqtt");
     }
 #elif EMBED_APPLET_HAS_COAP
     if (!creds.hasDtlsPsk()) {
-        ESP_LOGE(TAG, "CoAP-only build but no DTLS-PSK in credentials");
+        ESP_LOGE(TAG, "coap-only, no psk");
     }
 #else
     (void)creds;
@@ -186,11 +186,11 @@ public:
 
 private:
     static void onWifiConnected(const embed::WifiConnected& msg, void* /*ctx*/) {
-        ESP_LOGI("mon", "wifi ip=%s", msg.ip.c_str());
+        ESP_LOGD("mon", "wifi ip=%s", msg.ip.c_str());
     }
 
     static void onWifiDisconnected(const embed::WifiDisconnected& msg, void* /*ctx*/) {
-        ESP_LOGI("mon", "wifi down reason=%u", msg.reason);
+        ESP_LOGD("mon", "wifi down reason=%u", msg.reason);
     }
 
     static void onMetricsCollected(const embed::MetricsCollected& msg, void* /*ctx*/) {
@@ -203,11 +203,11 @@ private:
 
 #if EMBED_APPLET_HAS_MQTT
     static void onMqttConnected(const embed::MqttConnected& msg, void* /*ctx*/) {
-        ESP_LOGI("mon", "mqtt up %s", msg.brokerUri.c_str());
+        ESP_LOGD("mon", "mqtt up %s", msg.brokerUri.c_str());
     }
 
     static void onMqttDisconnected(const embed::MqttDisconnected& msg, void* /*ctx*/) {
-        ESP_LOGI("mon", "mqtt down reason=%u", msg.reason);
+        ESP_LOGD("mon", "mqtt down reason=%u", msg.reason);
     }
 
     static void onMqttMessage(const embed::MqttMessageReceived& msg, void* /*ctx*/) {
@@ -236,7 +236,7 @@ extern "C" void app_main() {
     embed::startFactoryResetGpioWatch();
 
     if (embed::NvsStore::initFlash() != ESP_OK) {
-        ESP_LOGE(TAG, "NVS init failed");
+        ESP_LOGE(TAG, "nvs init fail");
         embed::failUnconfirmedFirmware("nvs init failed");
         return;
     }
@@ -246,7 +246,7 @@ extern "C" void app_main() {
     const bool gpioHold = embed::factoryResetGpioHeld();
     (void)embed::checkRstBurstFactoryReset(); // consume counter so it does not stick
     if (gpioHold) {
-        ESP_LOGW(TAG, "factory reset — wiping fctry + config portal (BOOT held)");
+        ESP_LOGW(TAG, "factory reset (BOOT)");
         cogitor::iot::factoryResetSettings();
     }
 
@@ -255,15 +255,15 @@ extern "C" void app_main() {
 
     esp_err_t ret = esp_tls_init_global_ca_store();
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to init global CA store: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "ca store: %s", esp_err_to_name(ret));
         embed::failUnconfirmedFirmware("tls ca store failed");
         return;
     }
 
-    ESP_LOGD(TAG, "Loading CRT bundle...");
+    ESP_LOGD(TAG, "crt bundle");
     ret = esp_crt_bundle_attach(NULL);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to set CA bundle: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "ca bundle: %s", esp_err_to_name(ret));
         embed::failUnconfirmedFirmware("crt bundle failed");
         return;
     }
@@ -316,7 +316,7 @@ extern "C" void app_main() {
     static char transportPref[8] = {};
     const bool mqttOk = !portal && cogitorCreds && cogitorCreds->isValid();
     if (mqttOk) {
-        ESP_LOGD(TAG, "Cogitor client_id=%s mqtt_uri=%s style=%s",
+        ESP_LOGD(TAG, "client=%s uri=%s style=%s",
                  cogitorCreds->clientId(), cogitorCreds->brokerUri(),
                  cogitorCreds->topicStyle() == cogitor::iot::TopicStyle::Short
                      ? "short"
@@ -383,7 +383,7 @@ extern "C" void app_main() {
     if (mqttOk) {
         auto& applets = embed::applet::Runtime::instance();
         if (applets.mountStorage() != ESP_OK) {
-            ESP_LOGW(TAG, "SPIFFS /storage mount failed — console !LS/!PUT unavailable");
+            ESP_LOGW(TAG, "spiffs mount fail");
         }
         embed::applet::registerDefaultBuiltins(applets);
         cogitor::iot::registerIotApplet(applets);
@@ -404,7 +404,7 @@ extern "C" void app_main() {
     }
 
     if (portal) {
-        ESP_LOGW(TAG, "CONFIG PORTAL AP=%s → http://192.168.4.1/", wifi->apSsid());
+        ESP_LOGW(TAG, "portal ap=%s http://192.168.4.1/", wifi->apSsid());
     } else if (mqttOk) {
         ESP_LOGI(TAG, "up %.*s.%.*s",
                  static_cast<int>(cogitorCreds->productId().size()),

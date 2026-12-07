@@ -10,7 +10,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-static const char *TAG = "OSS_DEFAULT";
+static const char *TAG = "oss.def";
 
 // Helper macro to build OSS object path
 // Note: OSS API expects path without bucket name, as bucket is in the Host header

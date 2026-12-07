@@ -203,7 +203,7 @@ esp_err_t LedApplet::start()
         return ESP_OK;
     }
     if (!leds()) {
-        ESP_LOGE(TAG, "LedStripService missing");
+        ESP_LOGE(TAG, "led missing");
         return ESP_ERR_INVALID_STATE;
     }
     registerRpc();

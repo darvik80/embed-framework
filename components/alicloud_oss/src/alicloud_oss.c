@@ -6,7 +6,7 @@
 
 #include <esp_check.h>
 
-static const char *TAG = "ali_oss";
+static const char *TAG = "oss.lib";
 
 esp_err_t alicloud_oss_writer_open(struct alicloud_oss_writer_t *writer, const char *fileId, size_t file_size) {
     ESP_RETURN_ON_FALSE(writer, ESP_ERR_INVALID_ARG, TAG, "invalid argument");
