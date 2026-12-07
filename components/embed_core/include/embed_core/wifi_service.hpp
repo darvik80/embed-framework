@@ -131,16 +131,16 @@ public:
     // ── State transition handlers ──────────────────────────────────────
 
     void onStateChanged(const TransitionTo<WifiScanningState>&) {
-        ESP_LOGD("wifi.sm", "scanning");
+        ESP_LOGD(TAG_SM, "scanning");
     }
 
     void onStateChanged(const TransitionTo<WifiConnectingState>&) {
-        ESP_LOGD("wifi.sm", "connecting");
+        ESP_LOGD(TAG_SM, "connecting");
     }
 
     void onStateChanged(const TransitionTo<WifiConnectedState>&) {
         retryCount_ = 0;
-        ESP_LOGD("wifi.sm", "connected");
+        ESP_LOGD(TAG_SM, "connected");
         WifiConnected msg{};
         esp_netif_ip_info_t ipInfo{};
         esp_netif_t* netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
@@ -152,7 +152,7 @@ public:
 
     void onStateChanged(const TransitionTo<WifiDisconnectedState>&) {
         retryCount_++;
-        ESP_LOGD("wifi.sm", "disconnected retry=%d/%d",
+        ESP_LOGD(TAG_SM, "disconnected retry=%d/%d",
                  retryCount_, CONFIG_EMBED_WIFI_MAX_RETRY);
         if (std::holds_alternative<WifiConnectedState*>(getPrevState())) {
             onDisconnected.emit(WifiDisconnected{});
@@ -160,18 +160,18 @@ public:
     }
 
     void onStateChanged(const TransitionTo<WifiErrorState>&) {
-        ESP_LOGD("wifi.sm", "error");
+        ESP_LOGD(TAG_SM, "error");
         if (std::holds_alternative<WifiConnectedState*>(getPrevState())) {
             onDisconnected.emit(WifiDisconnected{});
         }
     }
 
     void onStateChanged(const TransitionTo<WifiIdleState>&) {
-        ESP_LOGD("wifi.sm", "idle");
+        ESP_LOGD(TAG_SM, "idle");
     }
 
     void onStateChanged(const Nothing&) {
-        ESP_LOGD("wifi.sm", "noop");
+        ESP_LOGD(TAG_SM, "noop");
     }
 
     /// Get current state name for logging.
@@ -189,6 +189,8 @@ public:
     }
 
 private:
+    static constexpr char TAG_SM[] = "wifi.sm";
+
     int retryCount_ = 0;
     bool wifiInitialized_ = false;
     bool softAp_ = false;

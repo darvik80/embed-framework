@@ -11,6 +11,8 @@
 #include <time.h>
 #include <esp_log.h>
 
+static const char* TAG = "http.hdr";
+
 time_t timegm(struct tm *tm) {
     time_t ret;
     char *tz;
@@ -974,19 +976,19 @@ char* http_headers_to_string(const http_headers_t* hh)
 void http_headers_dump(const http_headers_t* hh)
 {
     if (!hh) {
-        ESP_LOGW("http.hdr", "null");
+        ESP_LOGW(TAG, "null");
         return;
     }
 
     if (hh->count == 0) {
-        ESP_LOGD("http.hdr", "empty");
+        ESP_LOGD(TAG, "empty");
         return;
     }
 
-    ESP_LOGD("http.hdr", "n=%zu", hh->count);
+    ESP_LOGD(TAG, "n=%zu", hh->count);
     for (size_t i = 0; i < hh->count; i++) {
-        ESP_LOGD("http.hdr", "  [%zu] %s: %s", 
-                 i, 
+        ESP_LOGD(TAG, "  [%zu] %s: %s",
+                 i,
                  hh->headers[i].name ? hh->headers[i].name : "(null)",
                  hh->headers[i].value ? hh->headers[i].value : "(null)");
     }

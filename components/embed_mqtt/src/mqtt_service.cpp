@@ -19,6 +19,7 @@
 namespace embed {
 
 static const char* TAG = "mqtt";
+static const char* TAG_SM = "mqtt.sm";
 
 #if defined(CONFIG_MQTT_PROTOCOL_5) && defined(CONFIG_EMBED_MQTT_PROTOCOL_5) && \
     CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX > 0
@@ -108,7 +109,7 @@ void MqttService::onWifiDisconnected(const WifiDisconnected& /*msg*/, void* ctx)
 // ── State transition handlers ───────────────────────────────────────────
 
 void MqttService::onStateChanged(const TransitionTo<MqttConnectingState>&) {
-    ESP_LOGD("mqtt.sm", "connecting retry=%d", retryCount_);
+    ESP_LOGD(TAG_SM, "connecting retry=%d", retryCount_);
 
     // Recreate the client on every connect/reconnect attempt. Calling
     // esp_mqtt_client_start() again after a failed session returns ESP_FAIL
@@ -133,7 +134,7 @@ void MqttService::onStateChanged(const TransitionTo<MqttConnectingState>&) {
 
 void MqttService::onStateChanged(const TransitionTo<MqttConnectedState>&) {
     retryCount_ = 0;
-    ESP_LOGD("mqtt.sm", "connected");
+    ESP_LOGD(TAG_SM, "connected");
 
     MqttConnected msg;
     if (credentials_) {
@@ -144,7 +145,7 @@ void MqttService::onStateChanged(const TransitionTo<MqttConnectedState>&) {
 
 void MqttService::onStateChanged(const TransitionTo<MqttDisconnectedState>&) {
     retryCount_++;
-    ESP_LOGD("mqtt.sm", "disconnected retry=%d/%d",
+    ESP_LOGD(TAG_SM, "disconnected retry=%d/%d",
              retryCount_, CONFIG_EMBED_MQTT_MAX_RETRY);
 
     if (std::holds_alternative<MqttConnectedState*>(getPrevState())) {
@@ -172,12 +173,12 @@ void MqttService::onStateChanged(const TransitionTo<MqttDisconnectedState>&) {
 }
 
 void MqttService::onStateChanged(const TransitionTo<MqttIdleState>&) {
-    ESP_LOGD("mqtt.sm", "idle");
+    ESP_LOGD(TAG_SM, "idle");
     destroyMqttClient();
 }
 
 void MqttService::onStateChanged(const TransitionTo<MqttErrorState>&) {
-    ESP_LOGD("mqtt.sm", "error");
+    ESP_LOGD(TAG_SM, "error");
     if (std::holds_alternative<MqttConnectedState*>(getPrevState())) {
         onDisconnected.emit(MqttDisconnected{});
     }
@@ -185,7 +186,7 @@ void MqttService::onStateChanged(const TransitionTo<MqttErrorState>&) {
 }
 
 void MqttService::onStateChanged(const Nothing&) {
-    ESP_LOGD("mqtt.sm", "noop");
+    ESP_LOGD(TAG_SM, "noop");
 }
 
 // ── Reconnect timer ─────────────────────────────────────────────────────

@@ -9,7 +9,8 @@
 
 #if __has_include("esp_log.h")
 #include "esp_log.h"
-#define CI_LOGE(...) ESP_LOGE("rpc.par", __VA_ARGS__)
+static constexpr char TAG[] = "rpc.par";
+#define CI_LOGE(...) ESP_LOGE(TAG, __VA_ARGS__)
 #else
 #define CI_LOGE(...) ((void)0)
 #endif

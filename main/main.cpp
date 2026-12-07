@@ -180,21 +180,23 @@ public:
         if (metrics) {
             metrics_slot_.connect(metrics->onMetricsCollected);
         }
-        ESP_LOGD("mon", "slots wifi=%d metrics=%d mqtt=%d",
+        ESP_LOGD(TAG, "slots wifi=%d metrics=%d mqtt=%d",
                  wifi != nullptr, metrics != nullptr, mqttLinked);
     }
 
 private:
+    static constexpr char TAG[] = "mon";
+
     static void onWifiConnected(const embed::WifiConnected& msg, void* /*ctx*/) {
-        ESP_LOGD("mon", "wifi ip=%s", msg.ip.c_str());
+        ESP_LOGD(TAG, "wifi ip=%s", msg.ip.c_str());
     }
 
     static void onWifiDisconnected(const embed::WifiDisconnected& msg, void* /*ctx*/) {
-        ESP_LOGD("mon", "wifi down reason=%u", msg.reason);
+        ESP_LOGD(TAG, "wifi down reason=%u", msg.reason);
     }
 
     static void onMetricsCollected(const embed::MetricsCollected& msg, void* /*ctx*/) {
-        ESP_LOGD("mon",
+        ESP_LOGD(TAG,
                  "cpu=%u%% heap=%u dram=%u/%u psram=%u up=%us wifi=%s",
                  msg.cpuUsagePercent, msg.freeHeap, msg.freeDram, msg.totalDram,
                  msg.freePsram, msg.uptimeSeconds,
@@ -203,15 +205,15 @@ private:
 
 #if EMBED_APPLET_HAS_MQTT
     static void onMqttConnected(const embed::MqttConnected& msg, void* /*ctx*/) {
-        ESP_LOGD("mon", "mqtt up %s", msg.brokerUri.c_str());
+        ESP_LOGD(TAG, "mqtt up %s", msg.brokerUri.c_str());
     }
 
     static void onMqttDisconnected(const embed::MqttDisconnected& msg, void* /*ctx*/) {
-        ESP_LOGD("mon", "mqtt down reason=%u", msg.reason);
+        ESP_LOGD(TAG, "mqtt down reason=%u", msg.reason);
     }
 
     static void onMqttMessage(const embed::MqttMessageReceived& msg, void* /*ctx*/) {
-        ESP_LOGD("mon", "mqtt %s len=%u", msg.topic.c_str(), msg.payload.size());
+        ESP_LOGD(TAG, "mqtt %s len=%u", msg.topic.c_str(), msg.payload.size());
     }
 #endif
 

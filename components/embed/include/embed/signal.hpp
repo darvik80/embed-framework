@@ -48,7 +48,7 @@ public:
     void emit(const M& msg) {
         esp_err_t err = EventLoop::instance().post<M>(base_, kEventId, msg);
         if (err != ESP_OK) {
-            ESP_LOGW("signal", "post fail %s (drop)", esp_err_to_name(err));
+            ESP_LOGW(TAG, "post fail %s (drop)", esp_err_to_name(err));
         }
     }
 
@@ -59,6 +59,7 @@ public:
     static constexpr int32_t eventId() { return kEventId; }
 
 private:
+    static constexpr char TAG[] = "signal";
     static constexpr int32_t kEventId = 0;
     esp_event_base_t base_;
 };
