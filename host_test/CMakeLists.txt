@@ -90,8 +90,22 @@ target_include_directories(test_topic_alias_map PRIVATE
 )
 target_link_libraries(test_topic_alias_map PRIVATE unity)
 
+add_executable(test_capability_registry
+    test_capability_registry.cpp
+    "${CMAKE_CURRENT_LIST_DIR}/../components/embed_applet/src/applet.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../components/embed_applet/src/capability_registry.cpp"
+)
+target_include_directories(test_capability_registry PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../components/embed_applet/include"
+    "${CMAKE_CURRENT_LIST_DIR}/stubs"
+    "${unity_SOURCE_DIR}/src"
+    "${cjson_SOURCE_DIR}"
+)
+target_link_libraries(test_capability_registry PRIVATE unity cjson)
+
 enable_testing()
 add_test(NAME embed_primitives COMMAND test_embed_primitives)
+add_test(NAME capability_registry COMMAND test_capability_registry)
 add_test(NAME topic_alias_map COMMAND test_topic_alias_map)
 add_test(NAME tb_telemetry COMMAND test_tb_telemetry)
 add_test(NAME tb_attributes COMMAND test_tb_attributes)

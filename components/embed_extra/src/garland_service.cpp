@@ -1,4 +1,4 @@
-#include "embed_extra/garland_applet.hpp"
+#include "embed_extra/garland_service.hpp"
 #include "embed_extra/garland_effects.hpp"
 #include "embed_extra/led_strip_service.hpp"
 
@@ -73,7 +73,12 @@ void copyStr(char* dst, size_t cap, const char* src)
 
 } // namespace
 
-void GarlandApplet::loadDefaults()
+size_t GarlandService::ramBytes() const
+{
+    return state_ == applet::State::Running ? 4096 : 0;
+}
+
+void GarlandService::loadDefaults()
 {
     cfg_ = Config{};
     cfg_.stripCount = 2;
@@ -88,7 +93,7 @@ void GarlandApplet::loadDefaults()
     cfg_.active = {false, "18:00", "23:00", ""};
 }
 
-void GarlandApplet::loadConfig()
+void GarlandService::loadConfig()
 {
     loadDefaults();
     embed::NvsStore nvs;
@@ -104,7 +109,7 @@ void GarlandApplet::loadConfig()
     (void)setConfig(buf);
 }
 
-esp_err_t GarlandApplet::saveConfig() const
+esp_err_t GarlandService::saveConfig() const
 {
     const std::string json = configJson();
     embed::NvsStore nvs;
@@ -120,7 +125,7 @@ esp_err_t GarlandApplet::saveConfig() const
     return err;
 }
 
-void GarlandApplet::applyTz() const
+void GarlandService::applyTz() const
 {
     if (cfg_.tz[0]) {
         setenv("TZ", cfg_.tz, 1);
@@ -128,7 +133,7 @@ void GarlandApplet::applyTz() const
     }
 }
 
-void GarlandApplet::attachStrips()
+void GarlandService::attachStrips()
 {
     auto* strip = ServiceRegistry::instance().getService<LedStripService>();
     if (!strip) {
@@ -144,7 +149,7 @@ void GarlandApplet::attachStrips()
     }
 }
 
-void GarlandApplet::paint(bool /*skipDupStatic*/)
+void GarlandService::paint(bool /*skipDupStatic*/)
 {
     auto* strip = ServiceRegistry::instance().getService<LedStripService>();
     if (!strip) {
@@ -212,7 +217,7 @@ void GarlandApplet::paint(bool /*skipDupStatic*/)
     }
 }
 
-void GarlandApplet::reschedule()
+void GarlandService::reschedule()
 {
     if (!timer_) {
         return;
@@ -234,16 +239,16 @@ void GarlandApplet::reschedule()
     esp_timer_start_periodic(timer_, static_cast<uint64_t>(ms) * 1000ull);
 }
 
-void GarlandApplet::onTick(void* arg)
+void GarlandService::onTick(void* arg)
 {
-    auto* self = static_cast<GarlandApplet*>(arg);
+    auto* self = static_cast<GarlandService*>(arg);
     if (self->state_ != applet::State::Running) {
         return;
     }
     self->paint(true);
 }
 
-esp_err_t GarlandApplet::start()
+esp_err_t GarlandService::enable()
 {
     if (state_ == applet::State::Running) {
         return ESP_OK;
@@ -255,7 +260,7 @@ esp_err_t GarlandApplet::start()
 
     if (!timer_) {
         const esp_timer_create_args_t args = {
-            .callback = &GarlandApplet::onTick,
+            .callback = &GarlandService::onTick,
             .arg = this,
             .dispatch_method = ESP_TIMER_TASK,
             .name = "garland",
@@ -272,12 +277,12 @@ esp_err_t GarlandApplet::start()
     return ESP_OK;
 }
 
-esp_err_t GarlandApplet::stop()
+void GarlandService::disable()
 {
     if (timer_) {
         esp_timer_stop(timer_);
     }
-    // Leave strips attached under led applet ownership; clear pixels.
+    // Leave strips attached under led capability ownership; clear pixels.
     if (auto* strip = ServiceRegistry::instance().getService<LedStripService>()) {
         for (uint8_t i = 0; i < cfg_.stripCount; ++i) {
             if (strip->attached(cfg_.strips[i].gpio)) {
@@ -287,10 +292,9 @@ esp_err_t GarlandApplet::stop()
     }
     state_ = applet::State::Stopped;
     ESP_LOGD(TAG, "stop");
-    return ESP_OK;
 }
 
-std::string GarlandApplet::manifestJson() const
+const char* GarlandService::manifestJson()
 {
     // Nested object/array schema aligned with platform plugin led-garland form.
     return R"json({"kind":"builtin","title":"LED garland","abi":2,
@@ -328,7 +332,7 @@ std::string GarlandApplet::manifestJson() const
 ]})json";
 }
 
-std::string GarlandApplet::configJson() const
+std::string GarlandService::configJson() const
 {
     cJSON* root = cJSON_CreateObject();
     cJSON* arr = cJSON_AddArrayToObject(root, "strips");
@@ -365,7 +369,7 @@ std::string GarlandApplet::configJson() const
     return out;
 }
 
-esp_err_t GarlandApplet::setConfig(std::string_view json)
+esp_err_t GarlandService::setConfig(std::string_view json)
 {
     if (json.empty()) {
         return ESP_ERR_INVALID_ARG;

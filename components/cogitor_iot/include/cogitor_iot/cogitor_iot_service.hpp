@@ -1,6 +1,7 @@
 #pragma once
 
 #include "embed/embed.hpp"
+#include "embed_applet/capability.hpp"
 #include "cogitor_iot/iot_transport.hpp"
 #include "cogitor_iot/telemetry.hpp"
 #include "cogitor_iot/attributes.hpp"
@@ -64,7 +65,7 @@ static_assert(embed::Message<IotDisconnected>);
 /// Presence: MQTT — platform detects online from the session, offline via LWT
 /// (configured in CogitorCredentials). CoAP — heartbeat (not used yet).
 /// Correlation for RPC / attributes / NTP uses JSON field `"id"`.
-class IotService : public embed::Service {
+class IotService : public embed::Service, public embed::applet::Capability {
 public:
     IotService(const CogitorCredentials& credentials,
                std::unique_ptr<IotTransport> transport);
@@ -73,6 +74,25 @@ public:
 
     void start() override;
     void stop() override;
+
+    /// `iot` is always-on Core; enable/disable only gate its cloud features.
+    embed::applet::State state() const override
+    {
+        return featuresRunning_ ? embed::applet::State::Running
+                                : embed::applet::State::Stopped;
+    }
+    size_t ramBytes() const override { return featuresRunning_ ? 3072 : 0; }
+    esp_err_t enable() override
+    {
+        enableFeatures();
+        return ESP_OK;
+    }
+    void disable() override { disableFeatures(); }
+    std::string configJson() const override { return featuresConfigJson(); }
+    esp_err_t setConfig(std::string_view json) override
+    {
+        return setFeaturesConfig(json);
+    }
 
     int publishTelemetry(std::string_view json, int qos = 1);
     int publishTelemetry(const TelemetryBuilder& builder, int qos = 1);
@@ -111,10 +131,12 @@ public:
     [[nodiscard]] const IotTransport& transport() const { return *transport_; }
     [[nodiscard]] bool isConnected() const { return transport_ && transport_->isConnected(); }
 
-    /// Stop current transport and start `mqtt` or `coap`. Emits onDisconnected,
-    /// then the new transport emits onConnected when the session is up.
-    /// CoAP requires DTLS-PSK in credentials. Returns ESP_OK / INVALID_*.
-    esp_err_t switchTransport(std::string_view name);
+    /// Feature gating for the `iot` capability (NTP/logs/metrics/OTA/attrs).
+    void enableFeatures();
+    void disableFeatures();
+    [[nodiscard]] bool featuresRunning() const { return featuresRunning_; }
+    [[nodiscard]] std::string featuresConfigJson() const;
+    esp_err_t setFeaturesConfig(std::string_view json);
 
     /// Firmware RPC catalog. Register handlers here; `rpc-list` is built-in.
     [[nodiscard]] RpcRegistry& rpc() { return *rpc_; }
@@ -133,11 +155,28 @@ public:
     embed::Signal<OtaCancel> onOtaCancel;
 
 private:
+    struct Features {
+        bool ntpEnabled = true;
+        bool logsEnabled = true;
+        int logLevel = 2; // INFO
+        bool metricsEnabled = true;
+        uint32_t metricsPeriodS = 10;
+        bool otaEnabled = true;
+        bool attrsEnabled = true;
+    };
+
     const CogitorCredentials* credentials_ = nullptr;
     std::unique_ptr<IotTransport> transport_;
     std::unique_ptr<RpcRegistry> rpc_;
     uint32_t nextRequestId_ = 1;
-    bool switching_ = false;
+    Features features_{};
+    bool featuresRunning_ = false;
+
+    void loadFeaturesConfig();
+    esp_err_t saveFeaturesConfig() const;
+    void applyFeatures() const;
+    static const char* levelName(int level);
+    static bool parseLevel(std::string_view s, int& out);
 
     embed::Slot<TransportConnected> transportConnectedSlot_{onTransportConnected, this};
     embed::Slot<TransportDisconnected> transportDisconnectedSlot_{onTransportDisconnected, this};

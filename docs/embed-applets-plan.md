@@ -41,6 +41,8 @@ app_main
 
 Builtin-апплеты — это существующие сервисы, обёрнутые в интерфейс `embed::Applet` (`start`, `stop`, `state`, `ramBytes`, `properties`). Транспорты (`coap`, `mqtt`) — builtin с ролью `transport`.
 
+> **Актуально с 1.3 (см. §16):** интерфейс — `embed::applet::Capability`, апплет — строка `CapabilityDef` в `CapabilityRegistry`; `start`/`stop` вызывают `enable()`/`disable()` сервиса. Отдельных `Applet`-классов и фабрик больше нет.
+
 ### 2.2. Транспорт как абстракция (главный рефакторинг)
 
 Сейчас `IotService` напрямую использует `MqttService`. CoAP без этого не встанет.
@@ -214,7 +216,7 @@ P0 и P1 можно начинать сразу. P2 — после решени�
 | Октальная PSRAM | сделано | в логе Found 8MB PSRAM, memory test OK |
 | Secure Boot v2 | сделано | Valid secure boot key blocks: 0 1, secure boot verification succeeded, подпись app RSA-PSS OK |
 | Flash encryption (development) | сделано | Flash encryption completed, SPI_BOOT_CRYPT_CNT = 1, ключ XTS-AES-128 сгенерирован в чипе (BLOCK_KEY2) |
-| NVS encryption | сделано | NVS Encryption - Registering Flash encryption-based scheme, ctry ready |
+| NVS encryption | сделано | NVS Encryption - Registering Flash encryption-based scheme, fctry ready |
 
 Итоговое состояние eFuse: SECURE_BOOT_DIGEST0 (BLOCK_KEY0, primary), SECURE_BOOT_DIGEST1 (BLOCK_KEY1, backup), SECURE_BOOT_KEY_REVOKE2 = 1, SECURE_BOOT_EN = 1, SPI_BOOT_CRYPT_CNT = 1, JTAG отключён навсегда. DIS_DOWNLOAD_* не прожигались, UART-прошивка работает (ROM в режиме Secure Download, eFuse через espefuse больше не читаются).
 
@@ -234,16 +236,10 @@ espsecure.py verify_signature -v 2 -k <key.pem> <файл>   # ожидаетс�
 
 ### 12.2. Изменения, которые пришлось сделать по ходу
 
-* partitions_ota.csv: таблица переехала на  x10000 (bootloader с Secure Boot ~0x9000 байт не помещается при  x8000). 
-vs →  x11000, phy_init →  x17000, otadata →  x18000. Разделы app и storage/ctry на своих местах. Все dev-устройства требуют полной перепрошивки по USB (OTA старой раскладки не совместима).
-* Флаг encrypted стоит на otadata, storage. На 
-vs и ctry флаг **не ставить**: IDF возвращает ESP_ERR_NVS_WRONG_ENCRYPTION. Их защищает NVS encryption.
-* Добавлен 
-vs_key (
-vs_keys,  x800000,  x1000): ключи NVS encryption. Требует 16 MB flash, поэтому sdkconfig.defaults переведён на CONFIG_ESPTOOLPY_FLASHSIZE_16MB.
-* components/embed_core/src/nvs_store.cpp: при CONFIG_NVS_ENCRYPTION инициализация через 
-vs_flash_secure_init(_partition), ключи читаются из 
-vs_key или генерируются при первой загрузке. Без CONFIG_NVS_ENCRYPTION поведение прежнее.
+* partitions_ota.csv: таблица переехала на 0x10000 (bootloader с Secure Boot ~0x9000 байт не помещается при 0x8000). nvs → 0x11000, phy_init → 0x17000, otadata → 0x18000. Разделы app и storage/fctry на своих местах. Все dev-устройства требуют полной перепрошивки по USB (OTA старой раскладки не совместима).
+* Флаг encrypted стоит на otadata, storage. На nvs и fctry флаг **не ставить**: IDF возвращает ESP_ERR_NVS_WRONG_ENCRYPTION. Их защищает NVS encryption.
+* Добавлен nvs_key (nvs_keys, 0x800000, 0x1000): ключи NVS encryption. Требует 16 MB flash, поэтому sdkconfig.defaults переведён на CONFIG_ESPTOOLPY_FLASHSIZE_16MB.
+* components/embed_core/src/nvs_store.cpp: при CONFIG_NVS_ENCRYPTION инициализация через nvs_flash_secure_init(_partition), ключи читаются из nvs_key или генерируются при первой загрузке. Без CONFIG_NVS_ENCRYPTION поведение прежнее.
 * sdkconfig.defaults: CONFIG_PARTITION_TABLE_OFFSET=0x10000, 16 MB flash. Включения Secure Boot и FE, а также CONFIG_NVS_ENCRYPTION сейчас **только в локальном sdkconfig** (он в .gitignore), потому что они меняют поведение прошивки на плате необратимо. В sdkconfig.defaults их переносить после решения по процедуре для команды.
 
 ### 12.3. Ограничения, которые нужно знать
@@ -347,3 +343,12 @@ vs_key или генерируются при первой загрузке. Б�
 * Builtin start/stop не останавливает нижележащие `Service` (lifecycle-флаги applet runtime).
 * CoAP Observe на проде: сессия держит только `/v1/a/upd` и `/v1/o/upd`. `/v1/r/req` не появляется в observers → RPC `applet` по CoAP таймаутится (408). Нужна доработка платформы (Observe на `r/req`) или проверка RPC на MQTT-устройстве. Observe на клиенте разведены по 500 мс, `r/req` первым.
 * Приёмка §11 ТЗ с UI платформы — отдельный шаг команды платформы.
+
+## 16. 1.3: минимальный контракт (выполнено)
+
+* Апплет = строка `CapabilityDef` (name/role/version/deps/manifest/RAM hint/backend) в `CapabilityRegistry`; JSON `list`/`status`/`reported.apps` и `refs` вычисляются из каталога на лету.
+* Backend: `Service` (`Capability::state/enable/disable/configJson/setConfig` на сервисе), `Console` (флаги `ConsoleService`), `Transport` (`TransportManager::started()` + активное имя).
+* `runtime.cpp` — единственное место, где строка каталога превращается в вызов бэкенда; NVS-политика `autostart`/`transport` — там же.
+* Удалены `uart_applet`, `rpc_applet`, `garland_applet`, `iot_applet` и интерфейс `Applet`; `ConsoleService` стал обычным `embed::Service`, создаётся в `main`.
+* Hard-dep при `start` должен уже работать (`409 dependency not running`); первый проход bootstrap поднимает апплеты без deps.
+* Wire-контракт не менялся: `enabled`/`disabled`/`failed`, `refs` из запущенных зависимых.

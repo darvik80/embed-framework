@@ -1,15 +1,14 @@
 #include "embed_applet/runtime.hpp"
+#include "embed_applet/console_service.hpp"
 #include "embed_applet/modules.hpp"
 
-#include "embed_core/device_settings.hpp"
+#include "embed/registry.hpp"
 #include "embed_core/nvs_store.hpp"
 
 #include "cJSON.h"
 #include "esp_log.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 
-#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace embed::applet {
@@ -17,7 +16,6 @@ namespace embed::applet {
 static constexpr char TAG[] = "app";
 static constexpr char kNvsNs[] = "applets";
 static constexpr char kNvsAutostart[] = "autostart"; // comma-separated names
-static constexpr char kNvsTransport[] = "transport";
 
 Runtime& Runtime::instance()
 {
@@ -29,12 +27,6 @@ void Runtime::setReportCallback(ReportFn fn, void* ctx)
 {
     reportFn_ = fn;
     reportCtx_ = ctx;
-}
-
-void Runtime::setTransportSwitchHook(TransportSwitchFn fn, void* ctx)
-{
-    switchFn_ = fn;
-    switchCtx_ = ctx;
 }
 
 void Runtime::notifyChanged()
@@ -51,89 +43,150 @@ esp_err_t Runtime::mountStorage()
     return err;
 }
 
-bool Runtime::registerFactory(std::unique_ptr<Factory> factory)
+bool Runtime::addCapability(const CapabilityDef& def)
 {
-    if (!factory || factoryCount_ >= kMaxFactories) {
-        return false;
-    }
-    if (findFactory(factory->name())) {
-        ESP_LOGW(TAG, "factory '%s' already registered", factory->name());
-        return false;
-    }
-    factories_[factoryCount_++] = std::move(factory);
-    return true;
+    return registry_.add(def);
 }
 
-bool Runtime::adopt(std::unique_ptr<Applet> applet)
+Capability* Runtime::resolve(const CapabilityDef& def) const
 {
-    if (!applet || slotCount_ >= kMaxInstances) {
-        return false;
-    }
-    if (find(applet->name())) {
-        return false;
-    }
-    slots_[slotCount_++].applet = std::move(applet);
-    return true;
+    return def.resolve ? def.resolve() : nullptr;
 }
 
-void Runtime::forEach(void (*fn)(Applet& applet, void* ctx), void* ctx)
+CapabilityInfo Runtime::infoOf(const CapabilityDef& def) const
 {
-    if (!fn) {
-        return;
+    switch (def.backend) {
+    case Backend::Service: {
+        const Capability* c = resolve(def);
+        return c ? CapabilityInfo{c->state(), c->ramBytes()} : CapabilityInfo{};
     }
-    for (size_t i = 0; i < slotCount_; ++i) {
-        if (slots_[i].applet) {
-            fn(*slots_[i].applet, ctx);
+    case Backend::Console: {
+        auto* console = ServiceRegistry::instance().getService<ConsoleService>();
+        const bool on =
+            console && (def.rpcFrontend ? console->rpcEnabled() : console->uartEnabled());
+        return {on ? State::Running : State::Stopped, on ? def.ramHint : 0};
+    }
+    case Backend::Transport: {
+        const bool on = tx_.started() && std::strcmp(def.name, tx_.active()) == 0;
+        return {on ? State::Running : State::Stopped, on ? def.ramHint : 0};
+    }
+    }
+    return {};
+}
+
+CapabilityInfo Runtime::infoThunk(const CapabilityDef& def, const void* ctx)
+{
+    return static_cast<const Runtime*>(ctx)->infoOf(def);
+}
+
+esp_err_t Runtime::startCapability(const CapabilityDef& def)
+{
+    switch (def.backend) {
+    case Backend::Service: {
+        Capability* c = resolve(def);
+        return c ? c->enable() : ESP_ERR_INVALID_STATE;
+    }
+    case Backend::Console: {
+        auto* console = ServiceRegistry::instance().getService<ConsoleService>();
+        if (!console) {
+            return ESP_ERR_INVALID_STATE;
         }
-    }
-}
-
-Factory* Runtime::findFactory(std::string_view name)
-{
-    for (size_t i = 0; i < factoryCount_; ++i) {
-        if (factories_[i] && name == factories_[i]->name()) {
-            return factories_[i].get();
+        if (def.rpcFrontend) {
+            console->enableRpc();
+            return ESP_OK;
         }
+        return console->enableUart();
     }
-    return nullptr;
+    case Backend::Transport:
+        tx_.setStarted(true);
+        return ESP_OK;
+    }
+    return ESP_ERR_INVALID_STATE;
 }
 
-const Factory* Runtime::findFactory(std::string_view name) const
+esp_err_t Runtime::stopCapability(const CapabilityDef& def)
 {
-    for (size_t i = 0; i < factoryCount_; ++i) {
-        if (factories_[i] && name == factories_[i]->name()) {
-            return factories_[i].get();
+    switch (def.backend) {
+    case Backend::Service: {
+        Capability* c = resolve(def);
+        if (!c) {
+            return ESP_ERR_INVALID_STATE;
         }
+        c->disable();
+        return ESP_OK;
     }
-    return nullptr;
-}
-
-int Runtime::findSlotIndex(std::string_view name) const
-{
-    for (size_t i = 0; i < slotCount_; ++i) {
-        if (slots_[i].applet && name == slots_[i].applet->name()) {
-            return static_cast<int>(i);
+    case Backend::Console: {
+        auto* console = ServiceRegistry::instance().getService<ConsoleService>();
+        if (!console) {
+            return ESP_ERR_INVALID_STATE;
         }
+        if (def.rpcFrontend) {
+            console->disableRpc();
+        } else {
+            console->disableUart();
+        }
+        return ESP_OK;
     }
-    return -1;
+    case Backend::Transport:
+        tx_.setStarted(false);
+        return ESP_OK;
+    }
+    return ESP_ERR_INVALID_STATE;
 }
 
-Applet* Runtime::find(std::string_view name)
+const CapabilityDef* Runtime::find(std::string_view name) const
 {
-    const int i = findSlotIndex(name);
-    return i >= 0 ? slots_[static_cast<size_t>(i)].applet.get() : nullptr;
+    return registry_.find(name);
 }
 
-const Applet* Runtime::find(std::string_view name) const
+State Runtime::stateOf(std::string_view name) const
 {
-    const int i = findSlotIndex(name);
-    return i >= 0 ? slots_[static_cast<size_t>(i)].applet.get() : nullptr;
+    const auto* d = find(name);
+    return d ? infoOf(*d).state : State::Stopped;
+}
+
+bool Runtime::isRunning(std::string_view name) const
+{
+    return stateOf(name) == State::Running;
+}
+
+size_t Runtime::ramOf(const CapabilityDef& def) const
+{
+    return infoOf(def).ram;
+}
+
+uint8_t Runtime::refsOf(const CapabilityDef& def) const
+{
+    return registry_.refsOf(def.name, &infoThunk, this);
+}
+
+std::string Runtime::manifestJson(const CapabilityDef& def) const
+{
+    return def.manifestFn ? def.manifestFn() : std::string{};
+}
+
+std::string Runtime::configJson(const CapabilityDef& def) const
+{
+    const Capability* c = resolve(def);
+    return c ? c->configJson() : std::string{};
+}
+
+esp_err_t Runtime::setConfig(const CapabilityDef& def, std::string_view json)
+{
+    Capability* c = resolve(def);
+    return c ? c->setConfig(json) : ESP_ERR_INVALID_STATE;
+}
+
+const char* Runtime::failReason(const CapabilityDef& def) const
+{
+    const Capability* c = resolve(def);
+    return c ? c->failReason() : "";
 }
 
 const char* Runtime::activeTransport() const
 {
     // Always the transport compiled into this image (IotTransport), not NVS wish.
-    return compiledTransport_;
+    return tx_.active();
 }
 
 OpResult Runtime::create(std::string_view name, bool fromRpc)
@@ -141,86 +194,38 @@ OpResult Runtime::create(std::string_view name, bool fromRpc)
     if (!isValidName(name)) {
         return {400, "invalid name", {}};
     }
-    Factory* f = findFactory(name);
-    if (!f) {
-        return {404, "unknown applet", {}};
-    }
-    if (fromRpc && f->kind() == Kind::Builtin) {
-        return {400, "builtin always present", {}};
-    }
     if (find(name)) {
-        return {409, "already exists", {}};
+        return fromRpc ? OpResult{400, "builtin always present", {}}
+                       : OpResult{409, "already exists", {}};
     }
-    if (slotCount_ >= kMaxInstances) {
-        return {409, "out of memory", {}};
-    }
-    auto applet = f->create();
-    if (!applet) {
-        return {409, "out of memory", {}};
-    }
-    slots_[slotCount_++].applet = std::move(applet);
-    notifyChanged();
-    return {0, "ok", {}};
-}
-
-OpResult Runtime::erase(std::string_view name)
-{
-    const int idx = findSlotIndex(name);
-    if (idx < 0) {
-        return {404, "not installed", {}};
-    }
-    Applet* a = slots_[static_cast<size_t>(idx)].applet.get();
-    if (a->state() == State::Running) {
-        return {409, "stop applet before remove", {}};
-    }
-    slots_[static_cast<size_t>(idx)].applet.reset();
-    for (size_t i = static_cast<size_t>(idx); i + 1 < slotCount_; ++i) {
-        slots_[i] = std::move(slots_[i + 1]);
-    }
-    --slotCount_;
-    slots_[slotCount_].applet.reset();
-    persistAutostart();
-    notifyChanged();
-    return {0, "ok", {}};
+    return {404, "unknown applet", {}};
 }
 
 OpResult Runtime::destroy(std::string_view name)
 {
-    const int idx = findSlotIndex(name);
-    if (idx < 0) {
+    if (!find(name)) {
         return {404, "not installed", {}};
     }
-    Applet* a = slots_[static_cast<size_t>(idx)].applet.get();
-    if (a->kind() == Kind::Builtin) {
-        return {400, "builtin always present", {}};
-    }
-    if (a->role() == Role::Transport && a->state() == State::Running) {
-        return {409, "transport applet", {}};
-    }
-    if (a->role() == Role::Core) {
-        return {409, "always on", {}};
-    }
-    if (a->state() == State::Running) {
-        return {409, "disable applet before destroy", {}};
-    }
-    return erase(name);
+    // Every installed capability is builtin and always present in the image.
+    return {400, "builtin always present", {}};
 }
 
 OpResult Runtime::start(std::string_view name)
 {
-    Applet* a = find(name);
-    if (!a) {
+    const CapabilityDef* d = find(name);
+    if (!d) {
         return {404, "not installed", {}};
     }
-    if (a->state() == State::Running) {
+    if (infoOf(*d).state == State::Running) {
         return {0, "ok", {}};
     }
-    if (a->role() == Role::Transport) {
+    if (d->role == Role::Transport) {
         // Transport start only via transport.set / bootstrap.
         if (std::string_view(activeTransport()) == name) {
-            const esp_err_t err = a->start();
+            const esp_err_t err = startCapability(*d);
             if (err != ESP_OK) {
-                return {409, a->failReason()[0] ? a->failReason() : "out of memory", {}};
+                const char* why = failReason(*d);
+                return {409, why[0] ? why : "out of memory", {}};
             }
             // Transport not in Normal autostart list — do not persist here
             // (would wipe NVS before loadAutostart during bootstrap).
@@ -229,26 +234,20 @@ OpResult Runtime::start(std::string_view name)
         }
         return {409, "use transport.set", {}};
     }
-    Applet* dep = nullptr;
-    if (const char* depName = a->dependsOn(); depName && depName[0]) {
-        dep = find(depName);
-        if (!dep || dep->state() != State::Running) {
-            return {409, "dependency not running", {}};
-        }
+    if (d->dependsOn && d->dependsOn[0] && !isRunning(d->dependsOn)) {
+        return {409, "dependency not running", {}};
     }
-    const esp_err_t err = a->start();
+    const esp_err_t err = startCapability(*d);
     if (err == ESP_ERR_NO_MEM) {
         return {409, "out of memory", {}};
     }
     if (err != ESP_OK) {
-        return {409, a->failReason()[0] ? a->failReason() : esp_err_to_name(err), {}};
-    }
-    if (dep) {
-        dep->addRef();
+        const char* why = failReason(*d);
+        return {409, why[0] ? why : esp_err_to_name(err), {}};
     }
     // Core always-on: persist only Normal start/stop, else bootstrap start(iot)
     // writes empty autostart before loadAutostart runs.
-    if (a->role() == Role::Normal) {
+    if (d->role == Role::Normal) {
         persistAutostart();
     }
     notifyChanged();
@@ -257,100 +256,35 @@ OpResult Runtime::start(std::string_view name)
 
 OpResult Runtime::stop(std::string_view name)
 {
-    Applet* a = find(name);
-    if (!a) {
+    const CapabilityDef* d = find(name);
+    if (!d) {
         return {404, "not installed", {}};
     }
-    if (a->role() == Role::Transport && a->state() == State::Running) {
+    const State st = infoOf(*d).state;
+    if (d->role == Role::Transport && st == State::Running) {
         return {409, "use transport.set", {}};
     }
-    if (a->role() == Role::Core && a->state() == State::Running) {
+    if (d->role == Role::Core && st == State::Running) {
         return {409, "always on", {}};
     }
-    if (a->refs() > 0) {
+    if (refsOf(*d) > 0) {
         return {409, "refs > 0", {}};
     }
-    if (a->state() != State::Running && a->state() != State::Failed) {
+    if (st != State::Running && st != State::Failed) {
         return {0, "ok", {}};
     }
-    const char* depName = a->dependsOn();
-    const esp_err_t err = a->stop();
+    const esp_err_t err = stopCapability(*d);
     if (err != ESP_OK) {
         return {500, esp_err_to_name(err), {}};
-    }
-    if (depName && depName[0]) {
-        if (Applet* dep = find(depName)) {
-            dep->releaseRef();
-        }
     }
     persistAutostart();
     notifyChanged();
     return {0, "ok", {}};
 }
 
-void Runtime::setActiveTransportName(const char* name)
-{
-    if (!name || !name[0]) {
-        return;
-    }
-    std::snprintf(compiledTransport_, sizeof(compiledTransport_), "%s", name);
-}
-
 OpResult Runtime::setTransport(std::string_view transport)
 {
-    if (transport != "mqtt" && transport != "coap") {
-        return {400, "invalid name", {}};
-    }
-#if !EMBED_APPLET_HAS_MQTT
-    if (transport == "mqtt") {
-        return {404, "mqtt not built", {}};
-    }
-#endif
-#if !EMBED_APPLET_HAS_COAP
-    if (transport == "coap") {
-        return {404, "coap not built", {}};
-    }
-#endif
-    if (transport == activeTransport() && !transportPending_) {
-        return {0, "ok", {}};
-    }
-    if (transportPending_) {
-        return {503, "applet runtime busy", {}};
-    }
-    if (transport == "coap") {
-        // Soft pre-check: detailed PSK check happens in IotService::switchTransport.
-    }
-    if (!find(transport) && findFactory(transport)) {
-        (void)create(transport);
-    }
-    if (!find(transport)) {
-        return {404, "unknown builtin", {}};
-    }
-
-    embed::NvsStore nvs;
-    if (nvs.open(kNvsNs) == ESP_OK) {
-        nvs.setString(kNvsTransport, std::string(transport).c_str());
-        nvs.commit();
-        nvs.close();
-    }
-    std::snprintf(pendingTransport_, sizeof(pendingTransport_), "%.*s",
-                  static_cast<int>(transport.size()), transport.data());
-    transportPending_ = true;
-    xTaskCreate(transportSwitchTask, "applet_tx", 6144, this, 5, nullptr);
-    return {0, "scheduled", {}};
-}
-
-void Runtime::transportSwitchTask(void* arg)
-{
-    auto* self = static_cast<Runtime*>(arg);
-    // Let the RPC reply leave on the current session first.
-    vTaskDelay(pdMS_TO_TICKS(400));
-    const char* want = self->pendingTransport_;
-    ESP_LOGW(TAG, "transport.set -> %s (reboot)", want);
-    self->transportPending_ = false;
-    // Full reboot: tear down MQTT/CoAP/libcoap completely; bootstrap reads NVS.
-    embed::scheduleReboot(200);
-    vTaskDelete(nullptr);
+    return tx_.set(transport, find(transport) != nullptr);
 }
 
 void Runtime::persistAutostart() const
@@ -359,18 +293,18 @@ void Runtime::persistAutostart() const
     if (nvs.open(kNvsNs) != ESP_OK) {
         return;
     }
-    // Persist Normal applets only — Core always starts; Transport via transport NVS.
+    // Persist Normal capabilities only — Core always starts; Transport via transport NVS.
     std::string list;
-    for (size_t i = 0; i < slotCount_; ++i) {
-        auto* a = slots_[i].applet.get();
-        if (!a || a->role() != Role::Normal) {
+    for (size_t i = 0; i < registry_.size(); ++i) {
+        const auto* d = registry_.at(i);
+        if (!d || d->role != Role::Normal) {
             continue;
         }
-        if (a->state() == State::Running) {
+        if (infoOf(*d).state == State::Running) {
             if (!list.empty()) {
                 list += ',';
             }
-            list += a->name();
+            list += d->name;
         }
     }
     esp_err_t err = nvs.setString(kNvsAutostart, list.c_str());
@@ -388,22 +322,22 @@ void Runtime::persistAutostart() const
 void Runtime::startNormals(const bool* wantBySlot)
 {
     for (size_t pass = 0; pass < 2; ++pass) {
-        for (size_t i = 0; i < slotCount_; ++i) {
+        for (size_t i = 0; i < registry_.size(); ++i) {
             if (wantBySlot && !wantBySlot[i]) {
                 continue;
             }
-            Applet* a = slots_[i].applet.get();
-            if (!a || a->role() != Role::Normal) {
+            const CapabilityDef* d = registry_.at(i);
+            if (!d || d->role != Role::Normal) {
                 continue;
             }
-            const bool hasDep = a->dependsOn() && a->dependsOn()[0];
+            const bool hasDep = d->dependsOn && d->dependsOn[0];
             if (pass == 0 && hasDep) {
                 continue;
             }
             if (pass == 1 && !hasDep) {
                 continue;
             }
-            (void)start(a->name());
+            (void)start(d->name);
         }
     }
 }
@@ -421,18 +355,18 @@ bool Runtime::loadAutostart()
     }
     nvs.close();
 
-    bool want[kMaxInstances]{};
+    bool want[CapabilityRegistry::kMax]{};
     char* save = nullptr;
     for (char* tok = strtok_r(buf, ",", &save); tok; tok = strtok_r(nullptr, ",", &save)) {
         if (!isValidName(tok)) {
             continue;
         }
-        if (!find(tok) && findFactory(tok)) {
-            (void)create(tok);
-        }
-        const int idx = findSlotIndex(tok);
-        if (idx >= 0) {
-            want[static_cast<size_t>(idx)] = true;
+        for (size_t i = 0; i < registry_.size(); ++i) {
+            const CapabilityDef* d = registry_.at(i);
+            if (d && std::strcmp(d->name, tok) == 0) {
+                want[i] = true;
+                break;
+            }
         }
     }
     ESP_LOGD(TAG, "autostart load %s", buf[0] ? buf : "-");
@@ -440,61 +374,37 @@ bool Runtime::loadAutostart()
     return true;
 }
 
+void Runtime::startActiveTransport()
+{
+    for (size_t i = 0; i < registry_.size(); ++i) {
+        const CapabilityDef* d = registry_.at(i);
+        if (!d || d->role != Role::Transport) {
+            continue;
+        }
+        if (std::strcmp(d->name, tx_.active()) == 0) {
+            (void)startCapability(*d);
+        } else if (infoOf(*d).state == State::Running) {
+            (void)stopCapability(*d);
+        }
+    }
+}
+
 void Runtime::bootstrap(const char* compiledTransport)
 {
     // Initial active transport = what main already started as IotTransport.
-    if (compiledTransport && compiledTransport[0]) {
-        std::snprintf(compiledTransport_, sizeof(compiledTransport_), "%s", compiledTransport);
-    }
-
-    // Persist active name; both mqtt and coap applets exist for transport.set.
-    embed::NvsStore nvs;
-    if (nvs.open(kNvsNs) == ESP_OK) {
-        nvs.setString(kNvsTransport, compiledTransport_);
-        nvs.commit();
-        nvs.close();
-    }
-
-    for (size_t i = 0; i < factoryCount_; ++i) {
-        auto* f = factories_[i].get();
-        if (!f || f->role() != Role::Transport) {
-            continue;
-        }
-        if (!find(f->name())) {
-            (void)create(f->name());
-        }
-        Applet* tx = find(f->name());
-        if (!tx) {
-            continue;
-        }
-        if (std::strcmp(f->name(), compiledTransport_) == 0) {
-            (void)tx->start();
-        } else if (tx->state() == State::Running) {
-            (void)tx->stop();
-        }
-    }
-
-    // Instances always exist; lifecycle for Normal comes from NVS autostart.
-    for (size_t i = 0; i < factoryCount_; ++i) {
-        auto* f = factories_[i].get();
-        if (!f || f->role() == Role::Transport) {
-            continue;
-        }
-        if (!find(f->name())) {
-            (void)create(f->name());
-        }
-    }
+    tx_.bindCompiled(compiledTransport);
+    startActiveTransport();
 
     // Core (iot) always on.
-    for (size_t i = 0; i < slotCount_; ++i) {
-        Applet* a = slots_[i].applet.get();
-        if (a && a->role() == Role::Core) {
-            (void)start(a->name());
+    for (size_t i = 0; i < registry_.size(); ++i) {
+        const CapabilityDef* d = registry_.at(i);
+        if (d && d->role == Role::Core) {
+            (void)start(d->name);
         }
     }
 
     if (!loadAutostart()) {
-        // First boot: enable all Normal applets, then remember the set.
+        // First boot: enable all Normal capabilities, then remember the set.
         ESP_LOGI(TAG, "autostart miss -> start all");
         startNormals(nullptr);
         persistAutostart();
@@ -502,87 +412,43 @@ void Runtime::bootstrap(const char* compiledTransport)
     notifyChanged();
 }
 
+void Runtime::forEach(VisitFn fn, void* ctx) const
+{
+    if (!fn) {
+        return;
+    }
+    for (size_t i = 0; i < registry_.size(); ++i) {
+        const CapabilityDef* d = registry_.at(i);
+        if (d) {
+            fn(*d, infoOf(*d).state, ctx);
+        }
+    }
+}
+
 std::string Runtime::listJson() const
 {
-    cJSON* root = cJSON_CreateObject();
-    cJSON* arr = cJSON_AddArrayToObject(root, "applets");
-
-    for (size_t i = 0; i < slotCount_; ++i) {
-        auto* a = slots_[i].applet.get();
-        if (!a) {
-            continue;
-        }
-        cJSON* item = cJSON_CreateObject();
-        cJSON_AddStringToObject(item, "name", a->name());
-        cJSON_AddStringToObject(item, "kind", kindName(a->kind()));
-        cJSON_AddStringToObject(item, "role", roleName(a->role()));
-        cJSON_AddStringToObject(item, "state", stateName(a->state()));
-        cJSON_AddNumberToObject(item, "ram", static_cast<double>(a->ramBytes()));
-        cJSON_AddNumberToObject(item, "refs", a->refs());
-        cJSON_AddStringToObject(item, "version", a->version());
-        if (const char* dep = a->dependsOn(); dep && dep[0]) {
-            cJSON_AddStringToObject(item, "dependsOn", dep);
-        }
-        if (const char* const* soft = a->softDepends(); soft) {
-            cJSON* softArr = cJSON_AddArrayToObject(item, "softDepends");
-            for (const char* const* p = soft; *p; ++p) {
-                cJSON_AddItemToArray(softArr, cJSON_CreateString(*p));
-            }
-        }
-        cJSON_AddItemToArray(arr, item);
-    }
-
-    char* printed = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    std::string out = printed ? printed : "{}";
-    free(printed);
-    return out;
+    return registry_.listJson(&infoThunk, this);
 }
 
 std::string Runtime::statusJson() const
 {
-    cJSON* root = cJSON_CreateObject();
-    cJSON* apps = cJSON_AddObjectToObject(root, "apps");
-    for (size_t i = 0; i < slotCount_; ++i) {
-        auto* a = slots_[i].applet.get();
-        if (!a) {
-            continue;
-        }
-        cJSON_AddStringToObject(apps, a->name(), stateName(a->state()));
-    }
-    char* printed = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    std::string out = printed ? printed : "{}";
-    free(printed);
-    return out;
+    return registry_.statusJson(&infoThunk, this);
 }
 
 std::string Runtime::appsReportedJson() const
 {
-    cJSON* apps = cJSON_CreateObject();
-    for (size_t i = 0; i < slotCount_; ++i) {
-        auto* a = slots_[i].applet.get();
-        if (!a) {
-            continue;
-        }
-        cJSON_AddStringToObject(apps, a->name(), stateName(a->state()));
-    }
-    char* printed = cJSON_PrintUnformatted(apps);
-    cJSON_Delete(apps);
-    std::string out = printed ? printed : "{}";
-    free(printed);
-    return out;
+    return registry_.appsJson(&infoThunk, this);
 }
 
 std::string Runtime::transportReportedJson() const
 {
     cJSON* o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "active", activeTransport());
+    cJSON_AddStringToObject(o, "active", tx_.active());
     cJSON* avail = cJSON_AddArrayToObject(o, "available");
-    for (size_t i = 0; i < factoryCount_; ++i) {
-        auto* f = factories_[i].get();
-        if (f && f->role() == Role::Transport) {
-            cJSON_AddItemToArray(avail, cJSON_CreateString(f->name()));
+    for (size_t i = 0; i < registry_.size(); ++i) {
+        const CapabilityDef* d = registry_.at(i);
+        if (d && d->role == Role::Transport) {
+            cJSON_AddItemToArray(avail, cJSON_CreateString(d->name));
         }
     }
     char* printed = cJSON_PrintUnformatted(o);

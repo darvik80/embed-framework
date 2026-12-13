@@ -1,5 +1,6 @@
 idf_component_register(
     SRCS
+        "src/lua_service.cpp"
         "src/lua_applet.cpp"
         "src/lua_bindings.cpp"
         "src/lua_source.cpp"

@@ -5,6 +5,8 @@
 #include "embed_applet/embed_applet.hpp"
 #include "embed_applet/modules.hpp"
 
+#include "embed/registry.hpp"
+
 #include "cJSON.h"
 #include "esp_log.h"
 
@@ -26,21 +28,27 @@ void respond(IotService& iot, std::string_view id, const embed::applet::OpResult
     iot.respondRpc(id, r.code, r.message, r.dataJson);
 }
 
+embed::applet::ConsoleService* consoleSvc()
+{
+    return embed::ServiceRegistry::instance().getService<embed::applet::ConsoleService>();
+}
+
 bool rpcConsoleRunning()
 {
-    auto* a = embed::applet::Runtime::instance().find("rpc");
-    return a && a->state() == embed::applet::State::Running;
+    auto* console = consoleSvc();
+    return console && console->rpcEnabled();
 }
 
 void onCmd(IotService& iot, std::string_view id, const RpcParams& p, void*)
 {
-    if (!rpcConsoleRunning()) {
+    auto* console = consoleSvc();
+    if (!console || !console->rpcEnabled()) {
         iot.respondRpc(id, 503, "rpc applet is not running");
         return;
     }
     const std::string line = p.getString("line", "");
     char out[embed::applet::Console::kReplyCap];
-    if (embed::applet::RpcApplet::exec(line.c_str(), out, sizeof(out)) != 0) {
+    if (console->execRpc(line.c_str(), out, sizeof(out)) != 0) {
         iot.respondRpc(id, 400, "bad line");
         return;
     }
@@ -71,33 +79,33 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
             respond(iot, id, {400, "invalid name", {}});
             return;
         }
-        embed::applet::Applet* a = rt.find(name);
-        if (!a) {
+        const auto* d = rt.find(name);
+        if (!d) {
             respond(iot, id, {404, "not installed", {}});
             return;
         }
         cJSON* data = cJSON_CreateObject();
-        cJSON_AddStringToObject(data, "name", a->name());
-        cJSON_AddStringToObject(data, "kind", embed::applet::kindName(a->kind()));
-        cJSON_AddStringToObject(data, "role", embed::applet::roleName(a->role()));
-        cJSON_AddStringToObject(data, "state", embed::applet::stateName(a->state()));
-        cJSON_AddNumberToObject(data, "ram", static_cast<double>(a->ramBytes()));
-        cJSON_AddNumberToObject(data, "refs", a->refs());
-        cJSON_AddStringToObject(data, "version", a->version());
-        if (const char* dep = a->dependsOn(); dep && dep[0]) {
-            cJSON_AddStringToObject(data, "dependsOn", dep);
+        cJSON_AddStringToObject(data, "name", d->name);
+        cJSON_AddStringToObject(data, "kind", "builtin");
+        cJSON_AddStringToObject(data, "role", embed::applet::roleName(d->role));
+        cJSON_AddStringToObject(data, "state", embed::applet::stateName(rt.stateOf(name)));
+        cJSON_AddNumberToObject(data, "ram", static_cast<double>(rt.ramOf(*d)));
+        cJSON_AddNumberToObject(data, "refs", rt.refsOf(*d));
+        cJSON_AddStringToObject(data, "version", d->version);
+        if (d->dependsOn && d->dependsOn[0]) {
+            cJSON_AddStringToObject(data, "dependsOn", d->dependsOn);
         }
-        if (const char* const* soft = a->softDepends(); soft) {
+        if (d->softDepends) {
             cJSON* softArr = cJSON_AddArrayToObject(data, "softDepends");
-            for (const char* const* p = soft; *p; ++p) {
-                cJSON_AddItemToArray(softArr, cJSON_CreateString(*p));
+            for (const char* const* sp = d->softDepends; *sp; ++sp) {
+                cJSON_AddItemToArray(softArr, cJSON_CreateString(*sp));
             }
         }
-        cJSON* man = cJSON_Parse(a->manifestJson().c_str());
+        cJSON* man = cJSON_Parse(rt.manifestJson(*d).c_str());
         if (man) {
             cJSON_AddItemToObject(data, "manifest", man);
         }
-        const std::string cfg = a->configJson();
+        const std::string cfg = rt.configJson(*d);
         if (!cfg.empty()) {
             cJSON* c = cJSON_Parse(cfg.c_str());
             if (c) {
@@ -133,16 +141,12 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
             respond(iot, id, {400, "invalid name", {}});
             return;
         }
-        embed::applet::Applet* a = rt.find(name);
-        if (!a) {
+        const auto* d = rt.find(name);
+        if (!d) {
             respond(iot, id, {404, "not installed", {}});
             return;
         }
-        if (a->kind() == embed::applet::Kind::Builtin) {
-            respond(iot, id, {400, "update not supported", {}});
-            return;
-        }
-        respond(iot, id, {501, "not implemented", {}});
+        respond(iot, id, {400, "update not supported", {}});
         return;
     }
     if (action == "transport.set") {
@@ -179,7 +183,12 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
             std::snprintf(line, sizeof(line), "ABORT");
         }
         char out[embed::applet::Console::kReplyCap];
-        if (embed::applet::RpcApplet::transfer(line, out, sizeof(out)) != 0) {
+        auto* console = consoleSvc();
+        if (!console) {
+            respond(iot, id, {503, "rpc applet is not running", {}});
+            return;
+        }
+        if (console->execTransfer(line, out, sizeof(out)) != 0) {
             respond(iot, id, {400, "bad transfer line", {}});
             return;
         }
@@ -194,19 +203,19 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
 
     if (action == "config-get") {
         const std::string name = p.getString("name", "");
-        embed::applet::Applet* a = rt.find(name);
-        if (!a) {
+        const auto* d = rt.find(name);
+        if (!d) {
             respond(iot, id, {404, "not installed", {}});
             return;
         }
-        const std::string cfg = a->configJson();
+        const std::string cfg = rt.configJson(*d);
         respond(iot, id, {0, "ok", cfg.empty() ? "{}" : cfg});
         return;
     }
     if (action == "config-set") {
         const std::string name = p.getString("name", "");
-        embed::applet::Applet* a = rt.find(name);
-        if (!a) {
+        const auto* d = rt.find(name);
+        if (!d) {
             respond(iot, id, {404, "not installed", {}});
             return;
         }
@@ -219,7 +228,7 @@ void onApplet(IotService& iot, std::string_view id, const RpcParams& p, void*)
             respond(iot, id, {400, "config too large", {}});
             return;
         }
-        const esp_err_t err = a->setConfig(cfg);
+        const esp_err_t err = rt.setConfig(*d, cfg);
         if (err == ESP_ERR_NOT_SUPPORTED) {
             respond(iot, id, {400, "unknown property", {}});
             return;
@@ -289,11 +298,6 @@ void registerAppletRpc(IotService& iot)
 
     auto& rt = embed::applet::Runtime::instance();
     rt.setReportCallback(onReport, &iot);
-    rt.setTransportSwitchHook(
-        [](const char* name, void* ctx) -> esp_err_t {
-            return static_cast<IotService*>(ctx)->switchTransport(name);
-        },
-        &iot);
     ESP_LOGD(TAG, "rpc registered");
 }
 

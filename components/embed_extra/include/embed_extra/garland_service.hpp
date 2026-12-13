@@ -1,33 +1,40 @@
 #pragma once
 
-#include "embed_applet/applet.hpp"
-#include "embed_applet/runtime.hpp"
+#include "embed/embed.hpp"
+#include "embed_applet/capability.hpp"
+
+#include "esp_err.h"
 #include "esp_timer.h"
 
 #include <cstdint>
-#include <memory>
 #include <string>
 #include <string_view>
 
 namespace embed {
 
-/// On-device LED garland (platform plugin `led-garland` config).
-/// Depends on `led` applet; drives LedStripService directly (no cloud tick RPC).
-class GarlandApplet final : public applet::Applet {
+/// On-device LED garland engine (platform plugin `led-garland` config).
+///
+/// Registered in ServiceRegistry; drives LedStripService directly. The engine
+/// runs only while the `garland` capability is enabled (enable/disable).
+class GarlandService : public Service, public applet::Capability {
 public:
-    const char* name() const override { return "garland"; }
-    applet::Kind kind() const override { return applet::Kind::Builtin; }
+    GarlandService() = default;
+
+    const char* serviceName() const override { return "GarlandService"; }
+
+    void start() override {}          // engine is capability-gated
+    void stop() override { disable(); }
+
     applet::State state() const override { return state_; }
-    size_t ramBytes() const override { return state_ == applet::State::Running ? 4096 : 0; }
-    const char* version() const override { return "1.0.1"; }
-    const char* dependsOn() const override { return "led"; }
+    size_t ramBytes() const override;
+    const char* failReason() const override { return fail_; }
 
-    esp_err_t start() override;
-    esp_err_t stop() override;
+    esp_err_t enable() override;
+    void disable() override;
 
-    std::string manifestJson() const override;
     std::string configJson() const override;
     esp_err_t setConfig(std::string_view json) override;
+    static const char* manifestJson();
 
 private:
     static constexpr uint8_t kMaxStrips = 4;
@@ -69,17 +76,6 @@ private:
     void paint(bool skipDupStatic);
     void reschedule();
     static void onTick(void* arg);
-
-    [[nodiscard]] const char* failReason() const override { return fail_; }
-};
-
-class GarlandFactory final : public applet::Factory {
-public:
-    const char* name() const override { return "garland"; }
-    std::unique_ptr<applet::Applet> create() override
-    {
-        return std::make_unique<GarlandApplet>();
-    }
 };
 
 } // namespace embed

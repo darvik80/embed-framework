@@ -2,7 +2,9 @@
 
 #include "cogitor_iot/cogitor_iot_service.hpp"
 #include "cogitor_iot/rpc_params.hpp"
+#include "embed_applet/console_service.hpp"
 #include "embed_applet/runtime.hpp"
+#include "embed/registry.hpp"
 
 #include "cJSON.h"
 
@@ -16,8 +18,9 @@ namespace {
 
 bool rpcConsoleRunning()
 {
-    auto* a = embed::applet::Runtime::instance().find("rpc");
-    return a && a->state() == embed::applet::State::Running;
+    auto* console = embed::ServiceRegistry::instance()
+                        .getService<embed::applet::ConsoleService>();
+    return console && console->rpcEnabled();
 }
 
 int b64Val(char c) noexcept
@@ -125,8 +128,7 @@ bool parseCrc32Field(const cogitor::iot::RpcParams& p, uint32_t& out)
 void softRestartLuaIfRunning()
 {
     auto& rt = embed::applet::Runtime::instance();
-    embed::applet::Applet* a = rt.find("lua");
-    if (!a || a->state() != embed::applet::State::Running) {
+    if (!rt.isRunning("lua")) {
         return;
     }
     (void)rt.stop("lua");

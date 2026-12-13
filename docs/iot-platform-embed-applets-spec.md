@@ -1,8 +1,10 @@
 # ТЗ для Cogitor IoT Platform: встроенные апплеты, консоль и CoAP
 
-Версия: v3.4 · Прошивка: `embed-framework` (ESP32-S3, ESP-IDF 5.5)
+Версия: v3.5 · Прошивка: `embed-framework` (ESP32-S3, ESP-IDF 5.5)
 
 Документ определяет контракт между прошивкой `embed-framework` и Cogitor IoT Platform. Builtin-апплеты встроены в образ; `Kind::External` зарезервирован (update stub). SPIFFS — данные и **один** пользовательский Lua-скрипт (`/storage/apps/lua/main.lua`).
+
+**v3.5.** На устройстве апплет — строка каталога (`CapabilityDef`) с бэкендом-сервисом (`Capability`); adapter-классов и фабрик нет. Wire-контракт не менялся. `refs` вычисляется из запущенных зависимых; `start` требует уже запущенный hard-dep. Примеры используют canonical `running`/`stopped`, прошивка шлёт legacy-aliases.
 
 **v3.4.** Единая вкладка Applets (List / Console / Install / Details). Для builtin `lua` (если `features` содержит `lua`): панель **editor** в Details + RPC `source-*` (один скрипт, без multi-app install-by-URL).
 
@@ -55,9 +57,9 @@
 | Имя | Role | Kind | Назначение |
 |---|---|---|---|
 | `iot` | core | builtin | Cloud features NTP/logs/metrics/OTA — compile-time + `config-get`/`config-set`; softDepends=`mqtt`,`coap` |
-| `led` | normal | builtin | WS2812: владеет `LedStripService` + RPC `led_attach`/`set_led`/… |
-| `garland` | normal | builtin | Эффекты гирлянды (**dependsOn**=`led`); конфиг как plugin `led-garland` |
-| `lua` | normal | builtin | Один скрипт (`main.lua`); softDepends=`led`,`iot`; editor + `source-*` |
+| `led` | normal | builtin | WS2812: `LedStripService` (strips + RPC `led_attach`/`set_led`/…) |
+| `garland` | normal | builtin | `GarlandService`: эффекты гирлянды (**dependsOn**=`led`); конфиг как plugin `led-garland` |
+| `lua` | normal | builtin | `LuaService`: один скрипт (`main.lua`); softDepends=`led`,`iot`; editor + `source-*` |
 | `mqtt` | transport | builtin | IoT-транспорт MQTT |
 | `coap` | transport | builtin | IoT-транспорт CoAP |
 | `uart` | normal | builtin | Консоль UART |
@@ -69,7 +71,7 @@
 
 | Поле | Смысл | Runtime |
 |------|--------|---------|
-| `dependsOn` | string, один hard-dep | `start` сначала поднимает dep и бампит `refs`; `stop` dep при `refs>0` → `409` |
+| `dependsOn` | string, один hard-dep | `start` требует, чтобы dep уже был запущен (иначе `409 dependency not running`); `stop` dep при `refs>0` → `409` |
 | `softDepends` | string[], подсказка UI | **не** enforce при `start`; отсутствие сервиса = ошибка вызова / degraded |
 
 - `iot` **не** имеет hard `dependsOn` на transport: активен ровно один из `mqtt`/`coap` (`transport.set`). В `softDepends` оба имени — для UI.
@@ -78,7 +80,7 @@
 
 ### 2.4. Жизненный цикл
 
-После bootstrap у каждого зарегистрированного builtin есть экземпляр. Состояния на проводе (общий словарь с STM32 / UI):
+После bootstrap каждая зарегистрированная строка каталога разрешается в свой бэкенд (сервис создан в `main` до `bootstrap`). Состояния на проводе (общий словарь с STM32 / UI):
 
 | Wire | Смысл | Устаревший alias |
 |---|---|---|
@@ -87,11 +89,23 @@
 | `failed` | ошибка старта | — |
 | `missing` | экземпляр отсутствует (external / будущие сценарии) | — |
 
-Устройство **должно** отдавать `running`/`stopped` в `list`, `status`, `info` и `reported.apps`. Платформа ещё принимает `enabled`/`disabled` как aliases (`enabled`→`running`, `disabled`→`stopped`), но новый код прошивки их не шлёт.
+Платформа принимает оба словаря (`enabled`→`running`, `disabled`→`stopped`). Текущая прошивка `embed-framework` отдаёт legacy-словарь `enabled`/`disabled`/`failed` в `list`, `status`, `info` и `reported.apps`, чтобы не менять wire при обновлении прошивки; примеры в этом документе используют canonical `running`/`stopped`. Новый код вправе слать canonical-форму — платформа обязана принимать обе.
 
 `start` / `stop` / `restart` = lifecycle. Для builtin `create`/`destroy` → `400 builtin always present`. Автозапуск: Core всегда; Normal только из NVS `autostart` (первый boot — все Normal + persist). Desired `apps` не применяется.
 
 Транспорты самоисключающие: активен только `mqtt` или `coap` (`transport.set` + reboot).
+
+### 2.5. Реализация на устройстве (не часть wire-контракта)
+
+Апплет — строка `CapabilityDef` (имя, role, версия, deps, manifest builder, RAM hint, backend) в `CapabilityRegistry`. Состояние и RAM читаются из бэкенда:
+
+| Backend | Апплеты | Источник состояния | start/stop |
+|---|---|---|---|
+| `Service` | `iot`, `led`, `garland`, `lua` | `Capability::state()` сервиса из `ServiceRegistry` | `enable()` / `disable()` |
+| `Console` | `uart`, `rpc` | флаги `ConsoleService` | включить/выключить фронтенд |
+| `Transport` | `mqtt`, `coap` | `TransportManager::started()` + активное имя | только bootstrap / `transport.set` |
+
+Per-applet adapter-классов и фабрик нет; `registerXxxApplets(Runtime&)` лишь добавляет строки. `refs` и JSON-представления вычисляются из каталога на лету.
 
 ---
 
@@ -216,7 +230,7 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 
 * Одновременно работает одна IoT-сессия: MQTT или CoAP.
 * Переключение выполняется RPC `applet` с `action: "transport.set"`.
-* Устройство отвечает до переключения, ждёт примерно 400 мс, закрывает текущий транспорт и открывает выбранный.
+* Устройство отвечает `scheduled`, примерно через 400 мс сохраняет выбор в NVS и перезагружается; после boot открывается только выбранный транспорт.
 * Во время переключения устройство может быть offline до 30 с.
 * После успешного переключения обновляются `reported.transport.active` и состояния транспортных апплетов.
 * Если одновременно появились две сессии устройства, платформа закрывает старую и принимает новую.
@@ -257,7 +271,7 @@ Downlink использует Observe (RFC 7641). Устройство подп�
 | `role` | string | `normal`, `transport`, `core` |
 | `state` | enum | `running`, `stopped`, `failed` (`enabled`/`disabled` — deprecated aliases) |
 | `ram` | number | Оценка памяти; `0` если `stopped` |
-| `refs` | number | Число **hard**-зависимых апплетов, держащих этот как dep |
+| `refs` | number | Число запущенных апплетов, у которых этот указан в hard `dependsOn` (вычисляется на лету) |
 | `version` | string | Версия |
 | `dependsOn` | string? | Hard-dep (опускается, если нет) |
 | `softDepends` | string[]? | Подсказка UI (опускается, если нет) |
@@ -316,7 +330,7 @@ Top-level `dependsOn` / `softDepends` совпадают с методами а�
 
 ### 5.4. `create` и `destroy`
 
-Для **builtin** всегда `400 builtin always present` (экземпляр создаётся при boot).
+Для **builtin** всегда `400 builtin always present` (строка каталога присутствует в образе).
 
 Для **external** (когда появится): `create`/`destroy` управляют экземпляром; stub пока через `update` → `501`.
 
@@ -884,7 +898,7 @@ Offline или роль viewer: последние `reported.apps` / `transport`
 
 1. Features только из набора `applets`, `rpc`, `uart`; транспорты в `transport{}`.
 2. Нет отдельных апплетов `ota`/`metrics`/`ntp`/`logs`; фичи `iot` — compile-time `COGITOR_IOT_*` + runtime `*Enabled`; форма только из `manifest.properties`.
-3. `list`/`status`/`info`/`reported.apps` — состояния `running`/`stopped`/`failed` (+ aliases `enabled`/`disabled`).
+3. `list`/`status`/`info`/`reported.apps` — состояния `running`/`stopped`/`failed`; платформа принимает `enabled`/`disabled` как aliases (их шлёт текущая прошивка).
 4. Builtin `create`/`destroy` → `400 builtin always present`; Core `stop` → `409 always on`.
 5. `update` builtin → `400`; external → `501`; файлы — `install-*` с `path` или `file=app|json`.
 6. `transport.set` → NVS + reboot; после boot один активный транспорт; UI не трактует `408` как окончательный fail.

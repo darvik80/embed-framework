@@ -17,7 +17,7 @@
 
   <rect class="box" x="24" y="40" width="160" height="72" rx="10" fill="#e0f2fe" stroke="#0284c7"/>
   <text class="t1" x="44" y="72">bootstrap()</text>
-  <text class="t2" x="44" y="92">create instances</text>
+  <text class="t2" x="44" y="92">resolve backends</text>
 
   <path class="conn" d="M184 76 L240 76"/>
 

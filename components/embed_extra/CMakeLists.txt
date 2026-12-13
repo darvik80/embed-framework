@@ -4,7 +4,7 @@
 set(EMBED_EXTRA_SRCS
     "src/led_strip_service.cpp"
     "src/led_applet.cpp"
-    "src/garland_applet.cpp"
+    "src/garland_service.cpp"
     "src/garland_effects.cpp"
 )
 if(CONFIG_EMBED_CAMERA)

@@ -2,11 +2,12 @@ idf_component_register(
     SRCS
         "src/applet.cpp"
         "src/runtime.cpp"
+        "src/capability_registry.cpp"
+        "src/transport_manager.cpp"
         "src/storage.cpp"
         "src/builtin.cpp"
         "src/console.cpp"
-        "src/uart_applet.cpp"
-        "src/rpc_applet.cpp"
+        "src/console_service.cpp"
     INCLUDE_DIRS
         "include"
     REQUIRES

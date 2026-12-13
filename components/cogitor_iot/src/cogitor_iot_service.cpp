@@ -1,19 +1,32 @@
 #include "cogitor_iot/cogitor_iot_service.hpp"
+#include "cogitor_iot/iot_features.hpp"
 #include "cogitor_iot/rpc_params.hpp"
 #include "cogitor_iot/rpc_registry.hpp"
 #include "embed_applet/modules.hpp"
+#include "embed_core/nvs_store.hpp"
 
-#if EMBED_APPLET_HAS_COAP
-#include "cogitor_iot/coap_transport.hpp"
+#if COGITOR_IOT_HAS_NTP
+#include "cogitor_iot/ntp_service.hpp"
 #endif
-#if EMBED_APPLET_HAS_MQTT
-#include "cogitor_iot/mqtt_transport.hpp"
+#if COGITOR_IOT_HAS_LOGS
+#include "cogitor_iot/log_service.hpp"
+#endif
+#if COGITOR_IOT_HAS_METRICS
+#include "cogitor_iot/metrics_telemetry_bridge.hpp"
+#include "embed_core/metrics_service.hpp"
+#endif
+#if COGITOR_IOT_HAS_OTA
+#include "cogitor_iot/ota_service.hpp"
+#endif
+#if COGITOR_IOT_HAS_ATTRS
+#include "cogitor_iot/device_info_service.hpp"
 #endif
 
 #include "embed/registry.hpp"
 #include "cJSON.h"
 #include "esp_log.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -58,72 +71,6 @@ void IotService::stop()
     transportDisconnectedSlot_.disconnect();
     transportMessageSlot_.disconnect();
     ESP_LOGD(TAG, "stop");
-}
-
-esp_err_t IotService::switchTransport(std::string_view name)
-{
-    if (!credentials_ || switching_) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (name != "mqtt" && name != "coap") {
-        return ESP_ERR_INVALID_ARG;
-    }
-#if !EMBED_APPLET_HAS_MQTT
-    if (name == "mqtt") {
-        return ESP_ERR_NOT_SUPPORTED;
-    }
-#endif
-#if !EMBED_APPLET_HAS_COAP
-    if (name == "coap") {
-        return ESP_ERR_NOT_SUPPORTED;
-    }
-#endif
-    if (transport_ && name == transport_->name()) {
-        return ESP_OK;
-    }
-#if EMBED_APPLET_HAS_COAP
-    if (name == "coap" && !credentials_->hasDtlsPsk()) {
-        ESP_LOGE(TAG, "switchTransport coap: no DTLS-PSK");
-        return ESP_ERR_INVALID_STATE;
-    }
-#endif
-
-    switching_ = true;
-    ESP_LOGW(TAG, "switchTransport %s -> %s",
-             transport_ ? transport_->name() : "none",
-             std::string(name).c_str());
-
-    transportConnectedSlot_.disconnect();
-    transportDisconnectedSlot_.disconnect();
-    transportMessageSlot_.disconnect();
-    if (transport_) {
-        transport_->stop();
-        transport_.reset();
-    }
-    onDisconnected.emit(IotDisconnected{});
-
-#if EMBED_APPLET_HAS_MQTT
-    if (name == "mqtt") {
-        transport_ = std::make_unique<MqttTransport>(*credentials_);
-    } else
-#endif
-#if EMBED_APPLET_HAS_COAP
-    if (name == "coap") {
-        transport_ = std::make_unique<CoapTransport>(*credentials_);
-    } else
-#endif
-    {
-        switching_ = false;
-        return ESP_ERR_NOT_SUPPORTED;
-    }
-
-    transportConnectedSlot_.connect(transport_->onConnected);
-    transportDisconnectedSlot_.connect(transport_->onDisconnected);
-    transportMessageSlot_.connect(transport_->onMessage);
-    transport_->start();
-
-    switching_ = false;
-    return ESP_OK;
 }
 
 std::string IotService::allocRequestId()
@@ -452,6 +399,455 @@ void IotService::handleMessage(Channel ch, embed::payload_ref payload)
     }
 
     payload.free();
+}
+
+namespace {
+
+constexpr char kFeaturesNvsNs[] = "applets";
+constexpr char kFeaturesNvsKey[] = "iot_cfg";
+
+#if COGITOR_IOT_HAS_METRICS
+uint32_t defaultMetricsPeriodS()
+{
+#if defined(CONFIG_EMBED_METRICS_INTERVAL_MS)
+    const uint32_t ms = CONFIG_EMBED_METRICS_INTERVAL_MS;
+    const uint32_t s = ms / 1000u;
+    return s < 1 ? 1 : s;
+#else
+    return 10;
+#endif
+}
+#endif
+
+/// Append `"key":value` (or `,"key":value`) into buf; returns false on overflow.
+bool appendField(char* buf, size_t cap, size_t& len, const char* key, const char* valueJson)
+{
+    const int n = std::snprintf(buf + len, cap > len ? cap - len : 0, "%s\"%s\":%s",
+                                len > 1 ? "," : "", key, valueJson);
+    if (n < 0 || static_cast<size_t>(n) >= (cap > len ? cap - len : 0)) {
+        return false;
+    }
+    len += static_cast<size_t>(n);
+    return true;
+}
+
+bool appendBool(char* buf, size_t cap, size_t& len, const char* key, bool v)
+{
+    return appendField(buf, cap, len, key, v ? "true" : "false");
+}
+
+bool appendStr(char* buf, size_t cap, size_t& len, const char* key, const char* s)
+{
+    char tmp[48];
+    std::snprintf(tmp, sizeof(tmp), "\"%s\"", s);
+    return appendField(buf, cap, len, key, tmp);
+}
+
+bool appendU32(char* buf, size_t cap, size_t& len, const char* key, uint32_t v)
+{
+    char tmp[16];
+    std::snprintf(tmp, sizeof(tmp), "%lu", static_cast<unsigned long>(v));
+    return appendField(buf, cap, len, key, tmp);
+}
+
+} // namespace
+
+const char* IotService::levelName(int level)
+{
+    switch (level) {
+    case 0: return "error";
+    case 1: return "warn";
+    case 2: return "info";
+    case 3: return "debug";
+    case 4: return "verbose";
+    default: return "info";
+    }
+}
+
+bool IotService::parseLevel(std::string_view s, int& out)
+{
+    if (s == "error" || s == "ERROR") {
+        out = 0;
+        return true;
+    }
+    if (s == "warn" || s == "WARN" || s == "warning" || s == "WARNING") {
+        out = 1;
+        return true;
+    }
+    if (s == "info" || s == "INFO") {
+        out = 2;
+        return true;
+    }
+    if (s == "debug" || s == "DEBUG") {
+        out = 3;
+        return true;
+    }
+    if (s == "verbose" || s == "VERBOSE") {
+        out = 4;
+        return true;
+    }
+    return false;
+}
+
+void IotService::loadFeaturesConfig()
+{
+#if COGITOR_IOT_HAS_METRICS
+    features_.metricsPeriodS = defaultMetricsPeriodS();
+#endif
+
+    embed::NvsStore nvs;
+    char buf[384]{};
+    if (nvs.open(kFeaturesNvsNs, NVS_READONLY) != ESP_OK) {
+        return;
+    }
+    if (!nvs.getString(kFeaturesNvsKey, buf, sizeof(buf)) || !buf[0]) {
+        nvs.close();
+        return;
+    }
+    nvs.close();
+
+    cJSON* root = cJSON_Parse(buf);
+    if (!root) {
+        return;
+    }
+#if COGITOR_IOT_HAS_NTP
+    if (const cJSON* ntp = cJSON_GetObjectItem(root, "ntpEnabled"); cJSON_IsBool(ntp)) {
+        features_.ntpEnabled = cJSON_IsTrue(ntp);
+    }
+#endif
+#if COGITOR_IOT_HAS_LOGS
+    if (const cJSON* logs = cJSON_GetObjectItem(root, "logsEnabled"); cJSON_IsBool(logs)) {
+        features_.logsEnabled = cJSON_IsTrue(logs);
+    }
+    if (const cJSON* lvl = cJSON_GetObjectItem(root, "logLevel");
+        cJSON_IsString(lvl) && lvl->valuestring) {
+        int v = features_.logLevel;
+        if (parseLevel(lvl->valuestring, v)) {
+            features_.logLevel = v;
+        }
+    }
+#endif
+#if COGITOR_IOT_HAS_METRICS
+    if (const cJSON* m = cJSON_GetObjectItem(root, "metricsEnabled"); cJSON_IsBool(m)) {
+        features_.metricsEnabled = cJSON_IsTrue(m);
+    }
+    if (const cJSON* p = cJSON_GetObjectItem(root, "metricsPeriodS"); cJSON_IsNumber(p)) {
+        const int v = p->valueint;
+        if (v >= 1 && v <= 3600) {
+            features_.metricsPeriodS = static_cast<uint32_t>(v);
+        }
+    }
+#endif
+#if COGITOR_IOT_HAS_OTA
+    if (const cJSON* ota = cJSON_GetObjectItem(root, "otaEnabled"); cJSON_IsBool(ota)) {
+        features_.otaEnabled = cJSON_IsTrue(ota);
+    }
+#endif
+#if COGITOR_IOT_HAS_ATTRS
+    if (const cJSON* attrs = cJSON_GetObjectItem(root, "attrsEnabled"); cJSON_IsBool(attrs)) {
+        features_.attrsEnabled = cJSON_IsTrue(attrs);
+    }
+#endif
+    cJSON_Delete(root);
+}
+
+esp_err_t IotService::saveFeaturesConfig() const
+{
+    char buf[320];
+    size_t len = 0;
+    buf[len++] = '{';
+    buf[len] = '\0';
+#if COGITOR_IOT_HAS_NTP
+    if (!appendBool(buf, sizeof(buf), len, "ntpEnabled", features_.ntpEnabled)) {
+        return ESP_ERR_NO_MEM;
+    }
+#endif
+#if COGITOR_IOT_HAS_LOGS
+    if (!appendBool(buf, sizeof(buf), len, "logsEnabled", features_.logsEnabled) ||
+        !appendStr(buf, sizeof(buf), len, "logLevel", levelName(features_.logLevel))) {
+        return ESP_ERR_NO_MEM;
+    }
+#endif
+#if COGITOR_IOT_HAS_METRICS
+    if (!appendBool(buf, sizeof(buf), len, "metricsEnabled", features_.metricsEnabled) ||
+        !appendU32(buf, sizeof(buf), len, "metricsPeriodS", features_.metricsPeriodS)) {
+        return ESP_ERR_NO_MEM;
+    }
+#endif
+#if COGITOR_IOT_HAS_OTA
+    if (!appendBool(buf, sizeof(buf), len, "otaEnabled", features_.otaEnabled)) {
+        return ESP_ERR_NO_MEM;
+    }
+#endif
+#if COGITOR_IOT_HAS_ATTRS
+    if (!appendBool(buf, sizeof(buf), len, "attrsEnabled", features_.attrsEnabled)) {
+        return ESP_ERR_NO_MEM;
+    }
+#endif
+    if (len + 2 > sizeof(buf)) {
+        return ESP_ERR_NO_MEM;
+    }
+    buf[len++] = '}';
+    buf[len] = '\0';
+
+    embed::NvsStore nvs;
+    esp_err_t err = nvs.open(kFeaturesNvsNs, NVS_READWRITE);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs.setString(kFeaturesNvsKey, buf);
+    if (err == ESP_OK) {
+        err = nvs.commit();
+    }
+    nvs.close();
+    return err;
+}
+
+void IotService::applyFeatures() const
+{
+    auto& reg = embed::ServiceRegistry::instance();
+
+#if COGITOR_IOT_HAS_NTP
+    if (auto* ntp = reg.getService<NtpService>()) {
+        ntp->setEnabled(featuresRunning_ && features_.ntpEnabled);
+    }
+#endif
+#if COGITOR_IOT_HAS_LOGS
+    if (auto* log = reg.getService<LogService>()) {
+        log->setUploadEnabled(featuresRunning_ && features_.logsEnabled);
+        log->setMinLevel(features_.logLevel);
+    }
+#endif
+#if COGITOR_IOT_HAS_METRICS
+    if (auto* metrics = reg.getService<embed::MetricsService>()) {
+        metrics->setIntervalMs(features_.metricsPeriodS * 1000u);
+        metrics->setCollectEnabled(featuresRunning_ && features_.metricsEnabled);
+    }
+    if (auto* bridge = reg.getService<MetricsTelemetryBridge>()) {
+        bridge->setPublishEnabled(featuresRunning_ && features_.metricsEnabled);
+    }
+#endif
+#if COGITOR_IOT_HAS_OTA
+    if (auto* ota = reg.getService<OtaService>()) {
+        ota->setEnabled(featuresRunning_ && features_.otaEnabled);
+    }
+#endif
+#if COGITOR_IOT_HAS_ATTRS
+    if (auto* info = reg.getService<DeviceInfo>()) {
+        info->setDesiredEnabled(featuresRunning_ && features_.attrsEnabled);
+    }
+#endif
+}
+
+void IotService::enableFeatures()
+{
+    if (featuresRunning_) {
+        return;
+    }
+    loadFeaturesConfig();
+    featuresRunning_ = true;
+    applyFeatures();
+    ESP_LOGD(TAG, "features on ntp=%d logs=%d level=%s metrics=%d ota=%d attrs=%d",
+             features_.ntpEnabled ? 1 : 0, features_.logsEnabled ? 1 : 0,
+             levelName(features_.logLevel), features_.metricsEnabled ? 1 : 0,
+             features_.otaEnabled ? 1 : 0, features_.attrsEnabled ? 1 : 0);
+}
+
+void IotService::disableFeatures()
+{
+    featuresRunning_ = false;
+    applyFeatures();
+    ESP_LOGD(TAG, "features off");
+}
+
+std::string IotService::featuresConfigJson() const
+{
+    Features c = features_;
+    if (featuresRunning_) {
+        auto& reg = embed::ServiceRegistry::instance();
+#if COGITOR_IOT_HAS_NTP
+        if (auto* ntp = reg.getService<NtpService>()) {
+            c.ntpEnabled = ntp->enabled();
+        }
+#endif
+#if COGITOR_IOT_HAS_LOGS
+        if (auto* log = reg.getService<LogService>()) {
+            c.logsEnabled = log->uploadEnabled();
+            c.logLevel = log->minLevel();
+        }
+#endif
+#if COGITOR_IOT_HAS_METRICS
+        if (auto* metrics = reg.getService<embed::MetricsService>()) {
+            c.metricsEnabled = metrics->collectEnabled();
+            c.metricsPeriodS = metrics->intervalMs() / 1000u;
+            if (c.metricsPeriodS < 1) {
+                c.metricsPeriodS = 1;
+            }
+        }
+#endif
+#if COGITOR_IOT_HAS_OTA
+        if (auto* ota = reg.getService<OtaService>()) {
+            c.otaEnabled = ota->enabled();
+        }
+#endif
+#if COGITOR_IOT_HAS_ATTRS
+        if (auto* info = reg.getService<DeviceInfo>()) {
+            c.attrsEnabled = info->desiredEnabled();
+        }
+#endif
+    }
+
+    char buf[320];
+    size_t len = 0;
+    buf[len++] = '{';
+    buf[len] = '\0';
+#if COGITOR_IOT_HAS_NTP
+    appendBool(buf, sizeof(buf), len, "ntpEnabled", c.ntpEnabled);
+#endif
+#if COGITOR_IOT_HAS_LOGS
+    appendBool(buf, sizeof(buf), len, "logsEnabled", c.logsEnabled);
+    appendStr(buf, sizeof(buf), len, "logLevel", levelName(c.logLevel));
+#endif
+#if COGITOR_IOT_HAS_METRICS
+    appendBool(buf, sizeof(buf), len, "metricsEnabled", c.metricsEnabled);
+    appendU32(buf, sizeof(buf), len, "metricsPeriodS", c.metricsPeriodS);
+#endif
+#if COGITOR_IOT_HAS_OTA
+    appendBool(buf, sizeof(buf), len, "otaEnabled", c.otaEnabled);
+#endif
+#if COGITOR_IOT_HAS_ATTRS
+    appendBool(buf, sizeof(buf), len, "attrsEnabled", c.attrsEnabled);
+#endif
+    if (len + 2 <= sizeof(buf)) {
+        buf[len++] = '}';
+        buf[len] = '\0';
+    }
+    return buf;
+}
+
+esp_err_t IotService::setFeaturesConfig(std::string_view json)
+{
+    if (json.empty()) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    cJSON* root = cJSON_ParseWithLength(json.data(), json.size());
+    if (!root || !cJSON_IsObject(root)) {
+        if (root) {
+            cJSON_Delete(root);
+        }
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    Features next = features_;
+    bool any = false;
+    const cJSON* it = nullptr;
+    cJSON_ArrayForEach(it, root)
+    {
+        if (!it->string) {
+            continue;
+        }
+        if (std::strcmp(it->string, "ntpEnabled") == 0) {
+#if COGITOR_IOT_HAS_NTP
+            if (!cJSON_IsBool(it)) {
+                cJSON_Delete(root);
+                return ESP_ERR_INVALID_ARG;
+            }
+            next.ntpEnabled = cJSON_IsTrue(it);
+            any = true;
+#else
+            cJSON_Delete(root);
+            return ESP_ERR_NOT_SUPPORTED;
+#endif
+        } else if (std::strcmp(it->string, "logsEnabled") == 0) {
+#if COGITOR_IOT_HAS_LOGS
+            if (!cJSON_IsBool(it)) {
+                cJSON_Delete(root);
+                return ESP_ERR_INVALID_ARG;
+            }
+            next.logsEnabled = cJSON_IsTrue(it);
+            any = true;
+#else
+            cJSON_Delete(root);
+            return ESP_ERR_NOT_SUPPORTED;
+#endif
+        } else if (std::strcmp(it->string, "logLevel") == 0) {
+#if COGITOR_IOT_HAS_LOGS
+            if (!cJSON_IsString(it) || !it->valuestring ||
+                !parseLevel(it->valuestring, next.logLevel)) {
+                cJSON_Delete(root);
+                return ESP_ERR_INVALID_ARG;
+            }
+            any = true;
+#else
+            cJSON_Delete(root);
+            return ESP_ERR_NOT_SUPPORTED;
+#endif
+        } else if (std::strcmp(it->string, "metricsEnabled") == 0) {
+#if COGITOR_IOT_HAS_METRICS
+            if (!cJSON_IsBool(it)) {
+                cJSON_Delete(root);
+                return ESP_ERR_INVALID_ARG;
+            }
+            next.metricsEnabled = cJSON_IsTrue(it);
+            any = true;
+#else
+            cJSON_Delete(root);
+            return ESP_ERR_NOT_SUPPORTED;
+#endif
+        } else if (std::strcmp(it->string, "metricsPeriodS") == 0) {
+#if COGITOR_IOT_HAS_METRICS
+            if (!cJSON_IsNumber(it) || it->valueint < 1 || it->valueint > 3600) {
+                cJSON_Delete(root);
+                return ESP_ERR_INVALID_ARG;
+            }
+            next.metricsPeriodS = static_cast<uint32_t>(it->valueint);
+            any = true;
+#else
+            cJSON_Delete(root);
+            return ESP_ERR_NOT_SUPPORTED;
+#endif
+        } else if (std::strcmp(it->string, "otaEnabled") == 0) {
+#if COGITOR_IOT_HAS_OTA
+            if (!cJSON_IsBool(it)) {
+                cJSON_Delete(root);
+                return ESP_ERR_INVALID_ARG;
+            }
+            next.otaEnabled = cJSON_IsTrue(it);
+            any = true;
+#else
+            cJSON_Delete(root);
+            return ESP_ERR_NOT_SUPPORTED;
+#endif
+        } else if (std::strcmp(it->string, "attrsEnabled") == 0) {
+#if COGITOR_IOT_HAS_ATTRS
+            if (!cJSON_IsBool(it)) {
+                cJSON_Delete(root);
+                return ESP_ERR_INVALID_ARG;
+            }
+            next.attrsEnabled = cJSON_IsTrue(it);
+            any = true;
+#else
+            cJSON_Delete(root);
+            return ESP_ERR_NOT_SUPPORTED;
+#endif
+        } else {
+            cJSON_Delete(root);
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+    }
+    cJSON_Delete(root);
+    if (!any) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    features_ = next;
+    const esp_err_t err = saveFeaturesConfig();
+    if (err != ESP_OK) {
+        return err;
+    }
+    applyFeatures();
+    ESP_LOGD(TAG, "features cfg ok");
+    return ESP_OK;
 }
 
 } // namespace cogitor::iot

@@ -17,9 +17,11 @@
 #endif
 #if EMBED_APPLET_HAS_LED
 #include "embed_extra/led_strip_service.hpp"
+#include "embed_extra/garland_service.hpp"
 #include "embed_extra/led_applet.hpp"
 #endif
 #if EMBED_APPLET_HAS_LUA
+#include "embed_lua/lua_service.hpp"
 #include "embed_lua/lua_applet.hpp"
 #endif
 
@@ -371,12 +373,21 @@ extern "C" void app_main() {
         registry.createService<cogitor::iot::DeviceInfo>();
 #if EMBED_APPLET_HAS_LED
         registry.createService<embed::LedStripService>();
+#if !defined(CONFIG_EMBED_APPLET_GARLAND) || CONFIG_EMBED_APPLET_GARLAND
+        registry.createService<embed::GarlandService>();
+#endif
+#endif
+#if EMBED_APPLET_HAS_LUA
+        registry.createService<embed::LuaService>();
 #endif
     } else if (!portal) {
         ESP_LOGW(TAG,
                  "Cogitor creds missing — config HTTP on STA; "
                  "or hold BOOT to open SoftAP portal");
     }
+
+    // Console front-ends behind the `uart` / `rpc` catalog rows.
+    registry.createService<embed::applet::ConsoleService>();
 
 #if CONFIG_EMBED_MONITOR_LOG
     registry.createService<MonitorService>();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "embed/embed.hpp"
+#include "embed_applet/capability.hpp"
 #include <cstdint>
 
 namespace embed {
@@ -35,7 +36,7 @@ static_assert(embed::Message<LedStripInfo>);
 ///   leds->detach(21);
 ///
 /// Max concurrent strips: `CONFIG_EMBED_LED_STRIP_MAX` (RMT TX channels).
-class LedStripService : public Service {
+class LedStripService : public Service, public applet::Capability {
 public:
     LedStripService() = default;
     ~LedStripService() override;
@@ -44,6 +45,12 @@ public:
 
     void start() override;
     void stop() override;
+
+    applet::State state() const override
+    {
+        return active_ ? applet::State::Running : applet::State::Stopped;
+    }
+    size_t ramBytes() const override { return active_ ? 2048 : 0; }
 
     /// Create or replace a strip on `gpio`. `count` ≥ 1. brightness 0–255 (0 = default).
     bool attach(int gpio, uint16_t count, uint8_t brightness = 0);
@@ -67,13 +74,23 @@ public:
     /// Push pixel buffer to hardware (after one or more setPixel calls).
     bool refresh(int gpio);
 
+    /// Capability gate: installs/removes the LED RPC methods and reports whether
+    /// the capability is enabled.
+    esp_err_t enable() override;
+    void disable() override;
+    [[nodiscard]] bool active() const { return active_; }
+
     Signal<LedStripChanged> onChanged;
 
 private:
     struct Hw;
     struct Strip;
     Hw* hw_ = nullptr;
+    bool active_ = false;
+    bool rpcRegistered_ = false;
 
+    void registerRpc();
+    void unregisterRpc();
     Strip* find(int gpio);
     const Strip* find(int gpio) const;
     Strip* allocSlot();

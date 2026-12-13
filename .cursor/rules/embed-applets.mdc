@@ -6,12 +6,14 @@ alwaysApply: false
 
 # Embed applets
 
-Applets are the **operator lifecycle/config façade** (platform UI + `applet` RPC). Services stay the always-wired mechanics. Spec: `docs/iot-platform-embed-applets-spec.md`. API: `embed_applet/applet.hpp`.
+Applets are the **operator lifecycle/config façade** (platform UI + `applet` RPC). Services stay the always-wired mechanics. Spec: `docs/iot-platform-embed-applets-spec.md`. API: `embed_applet/capability.hpp` + `embed_applet/runtime.hpp`.
+
+An applet is not a class. It is a `CapabilityDef` row registered in `CapabilityRegistry` (`Runtime::addCapability`), backed by a service that implements `applet::Capability`. `Runtime` maps rows to backends (`Service`, `Console`, `Transport`) and owns NVS autostart/transport policy. No per-applet adapters, instances or factories.
 
 ## Ownership
 
-- Applet **owns** its domain objects: create/enable in `start()`, tear down in `stop()`.
-- Example: `led` registers `led_attach`/`set_led`/… on start; `stop` → `detachAll` + unregister RPC.
+- Service **owns** its domain objects: create/enable in `enable()`, tear down in `disable()`.
+- Example: `LedStripService::enable()` registers `led_attach`/`set_led`/…; `disable()` → `detachAll` + unregister RPC.
 - Dependents (e.g. `garland`) may **use** shared services (`LedStripService`) but must not steal ownership; leave strips attached when stopping if `led` still owns them.
 - Device/cloud RPC that is not product-demo belongs in `cogitor_iot` (`registerDeviceRpc`, `registerAppletRpc`), not `main/`.
 
@@ -23,9 +25,9 @@ Applets are the **operator lifecycle/config façade** (platform UI + `applet` RP
 | `Transport` | only via `transport.set` (+ reboot); mutual exclusion |
 | `Core` (`iot`) | always on; stop only pauses gated features |
 
-- Hard dep: override `dependsOn()` → `"led"`. Runtime starts dep first and bumps `refs`. Shown in `list`/`info`.
-- Soft dep (UI only): override `softDepends()` → `{"led","iot",nullptr}`. Not enforced on start; mirror in `manifest.softDepends`.
-- `stop` with `refs > 0` → `409`. Do not stop a provider while dependents run.
+- Hard dep: set `CapabilityDef::dependsOn = "led"`. `start` requires the dep already running (`409 dependency not running`); bootstrap starts applets without deps in the first pass. Shown in `list`/`info`.
+- `refs` is computed live from running dependents (`CapabilityRegistry::refsOf`), never stored. `stop` with `refs > 0` → `409`. Do not stop a provider while dependents run.
+- Soft dep (UI only): `CapabilityDef::softDepends = {"led","iot",nullptr}`. Not enforced on start; mirror in `manifest.softDepends`.
 - Do **not** hard-`dependsOn` a transport from `iot` — use `softDepends: mqtt,coap` (XOR via `transport.set`).
 
 ## Manifest & config
@@ -33,20 +35,20 @@ Applets are the **operator lifecycle/config façade** (platform UI + `applet` RP
 - `manifestJson()`: `kind`, `title`, `abi` (use **2** if shipping `ui`), `description`, `properties[]` for platform forms.
 - `properties` = **compiled** knobs only (mirror Kconfig / `*_HAS_*`). Missing key → not in form; unknown `config-set` → `400`.
 - Optional `manifest.ui` (abi ≥ 2): panels/layout; device does not render UI.
-- `configJson` / `setConfig`: persist under applet NVS; apply live when running. Cap ~`kMaxConfigBytes`.
+- `manifestJson` builder + `configJson` / `setConfig` are `CapabilityDef::manifestFn` and `Capability` overrides; persist under applet NVS; apply live when running. Cap ~`kMaxConfigBytes`.
 - Prefer on-device logic (timers/effects) over cloud per-frame RPC when the platform plugin is just config + enable.
 
 ## Implementation checklist
 
 ```
-- [ ] XxxApplet : applet::Applet + XxxFactory : applet::Factory
-- [ ] name ≤ 15 chars, valid; version string; accurate ramBytes()
-- [ ] start/stop idempotent; set state_; failReason_ on hard fail
-- [ ] dependsOn() if needed; never circular
-- [ ] RPC add in start / remove in stop (if applet-owned methods)
-- [ ] Kconfig gate (EMBED_APPLET_* / feature macros); register only when enabled
-- [ ] registerXxxApplets(Runtime&) from owning component — not SimpleFactory for owned HW
-- [ ] Wire in main: createService(mechanics) → startAll → register factories → bootstrap
+- [ ] Backing service implements `applet::Capability` (`state`, `ramBytes`, `enable`, `disable`, `failReason`, `configJson`, `setConfig`)
+- [ ] `constexpr CapabilityDef` row: name ≤ 15 chars/valid, role, version, deps, `manifestFn`, RAM hint, correct `backend`
+- [ ] enable/disable idempotent; accurate `ramBytes()`; `failReason` on hard fail
+- [ ] `dependsOn` if needed (dep must be running before start); never circular
+- [ ] RPC add in `enable` / remove in `disable` (if capability-owned methods)
+- [ ] Kconfig gate (EMBED_APPLET_* / feature macros); register the row only when enabled
+- [ ] `registerXxxApplets(Runtime&)` from owning component — no factories
+- [ ] Wire in main: createService(mechanics) → startAll → register rows → bootstrap
 ```
 
 ## main.cpp

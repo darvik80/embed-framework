@@ -1,6 +1,6 @@
 # Applets and core runtime
 
-This document describes the **operator façade** (applets) and the **always-on mechanics** (services / `embed` core) in embed-framework 1.2.x.
+This document describes the **operator façade** (applets) and the **always-on mechanics** (services / `embed` core) in embed-framework.
 
 Contract for the Cogitor UI and RPC shapes: [iot-platform-embed-applets-spec.md](iot-platform-embed-applets-spec.md).
 
@@ -8,7 +8,7 @@ Contract for the Cogitor UI and RPC shapes: [iot-platform-embed-applets-spec.md]
 
 Services are the durable machinery: Wi‑Fi, MQTT/CoAP sockets, LED RMT, metrics collectors, OTA client. They live in `ServiceRegistry`, start with `startAll()`, and talk over `Signal`/`Slot` on the `embed_evt` loop.
 
-Applets are a thin lifecycle and configuration surface for humans and the cloud UI. They do **not** duplicate the service stack. A builtin applet instance is created at bootstrap; `start` / `stop` enable or disable behavior; `manifest.properties` drives forms; optional `manifest.ui` declares panels (for example the Lua `editor`).
+Applets are a thin lifecycle and configuration surface for humans and the cloud UI. They do **not** duplicate the service stack. An applet is a **catalog row** (`CapabilityDef`) plus a backing service that implements the `Capability` interface; `start` / `stop` call `enable()` / `disable()` on that service (or flip console/transport flags). `manifest.properties` drives forms; optional `manifest.ui` declares panels (for example the Lua `editor`). There are no per-applet adapter classes and no factories.
 
 Architecture and wiring use **hand SVG** (`docs/images/*.svg`). Mermaid stays for **sequence** only.
 
@@ -42,20 +42,32 @@ Supporting packages: `embed_core` (Wi‑Fi, metrics, device settings), `embed_mq
 
 ## Applet catalog
 
-Compile-time gates live under menuconfig **Embed Applets** / **Cogitor IoT**. Disabled modules do not register factories and must not appear in `reported.features` / `apps`.
+Compile-time gates live under menuconfig **Embed Applets** / **Cogitor IoT**. Disabled modules do not register catalog rows and must not appear in `reported.features` / `apps`.
 
 | Name | Role | Hard `dependsOn` | Soft `softDepends` | Responsibility |
 |------|------|------------------|--------------------|----------------|
-| `iot` | Core | — | `mqtt`, `coap` | Gates NTP/logs/metrics/OTA/attrs; always on |
+| `iot` | Core | — | `mqtt`, `coap` | Gates NTP/logs/metrics/OTA/attrs on `IotService`; always on |
 | `mqtt` | Transport | — | — | MQTT session; XOR with `coap` |
 | `coap` | Transport | — | — | CoAP/DTLS-PSK session |
-| `led` | Normal | — | — | Owns WS2812 strips + `led_*` RPC |
-| `garland` | Normal | `led` | — | On-device effects |
-| `lua` | Normal | — | `led`, `iot` | One script + sandbox bindings |
-| `uart` | Normal | — | — | UART console (`!` lines) |
-| `rpc` | Normal | — | — | Console over `cmd` + `install-*` / `source-*` |
+| `led` | Normal | — | — | `LedStripService`: WS2812 strips + `led_*` RPC |
+| `garland` | Normal | `led` | — | `GarlandService`: on-device effects |
+| `lua` | Normal | — | `led`, `iot` | `LuaService`: one script + sandbox bindings |
+| `uart` | Normal | — | — | UART console frontend (`!` lines) |
+| `rpc` | Normal | — | — | RPC console frontend (`cmd` + `install-*` / `source-*`) |
 
-`list` / `info` expose `dependsOn` and `softDepends` at the **top level** for the platform UI. Hard deps are enforced by `Runtime::start`; soft deps are informational only.
+`list` / `info` expose `dependsOn` and `softDepends` at the **top level** for the platform UI. Hard deps are enforced by `Runtime::start` (the dep must already be running; bootstrap starts applets without deps first); soft deps are informational only.
+
+### Implementation shape
+
+Each row names a backend; `Runtime` reads state and drives start/stop through it:
+
+| `CapabilityDef::backend` | Rows | State source | `start` / `stop` |
+|--------------------------|------|--------------|------------------|
+| `Backend::Service` | `iot`, `led`, `garland`, `lua` | `Capability::state()` on the service resolved from `ServiceRegistry` | `enable()` / `disable()` |
+| `Backend::Console` | `uart`, `rpc` | `ConsoleService` uart/rpc flags | enable/disable the console frontend |
+| `Backend::Transport` | `mqtt`, `coap` | `TransportManager::started()` + active name | bootstrap and `transport.set` only |
+
+`Capability` (`embed_applet/capability.hpp`) is implemented by the services themselves: `state()`, `ramBytes()`, `enable()`, `disable()`, `failReason()`, `configJson()`, `setConfig()`. Rows are registered by the owning component through `registerXxxApplets(Runtime&)`; the catalog itself is `CapabilityRegistry` (add/find/iterate, JSON producers). `Runtime` is the only layer that maps rows to backends and NVS policy.
 
 ### `iot` (Core)
 
@@ -77,7 +89,7 @@ Exactly one transport runs. Switching uses `applet` `transport.set`: persist pre
 
 ### `led` and `garland`
 
-`led` **owns** strip attachments: `start` registers cloud RPC helpers; `stop` detaches all strips and unregisters RPC. Dependents increment `refs`; stopping `led` while `refs > 0` returns `409`.
+`LedStripService` **owns** strip attachments. The `led` row's `enable()` registers cloud RPC helpers; `disable()` detaches all strips and unregisters RPC. `refs` in `list` / `info` is computed live as the number of running applets whose `dependsOn` is this row; stopping `led` while any dependent runs returns `409 refs > 0`.
 
 `garland` depends on `led`. It paints effects on-device from config (strips, mode, effect, interval, quiet/active windows). The platform should send configuration, not per-frame pixel RPCs. On stop, garland clears pixels but does not steal strip ownership from `led`.
 
@@ -115,14 +127,14 @@ sequenceDiagram
   Main->>Main: EventLoop::init + NVS
   Main->>Reg: create services
   Main->>Reg: startAll()
-  Main->>Rt: mountStorage + register factories
+  Main->>Rt: mountStorage + register catalog rows
   Main->>Rt: bootstrap(transportPref)
   Main->>Iot: registerAppletRpc + registerDeviceRpc
 ```
 
 Rendered export: [seq-boot.svg](images/seq-boot.svg). Autostart rules: [applet-autostart.svg](images/applet-autostart.svg).
 
-LED and similar HW applets must register **after** `startAll()` so services have completed hardware init.
+LED and similar HW applets register their rows **after** `startAll()` so services (and their hardware) exist before `bootstrap` resolves them.
 
 `bootstrap` always starts **Core** (`iot`) and the active **Transport**. **Normal** applets follow NVS `autostart` (comma names). Missing key = first boot → start all Normal and persist. `stop` / `start` rewrite that list.
 
@@ -137,5 +149,7 @@ On connect the device publishes reported attributes roughly as:
   "apps": { "iot": "enabled", "lua": "enabled", "garland": "disabled" }
 }
 ```
+
+Wire keeps the legacy `enabled` / `disabled` / `failed` vocabulary (shared with STM32 / UI). The platform also accepts the canonical `running` / `stopped` aliases used in the spec examples.
 
 UI and automation should treat `manifest.properties` and `features` as the source of truth for which controls exist in a given image.

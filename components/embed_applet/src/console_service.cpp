@@ -1,4 +1,4 @@
-#include "embed_applet/uart_applet.hpp"
+#include "embed_applet/console_service.hpp"
 #include "embed_applet/console.hpp"
 
 #include "driver/uart.h"
@@ -13,7 +13,7 @@
 
 namespace embed::applet {
 
-static constexpr char TAG[] = "app.uart";
+static constexpr char TAG[] = "app.con";
 static constexpr uint32_t kPollUs = 10 * 1000; // 10 ms
 static constexpr uint32_t kRebootDelayMs = 100;
 
@@ -56,9 +56,10 @@ void uartReboot(void*)
     esp_restart();
 }
 
-bool uartBoot(const char* arg, char* out, size_t cap, void*)
+// Shared by the UART console and the RPC fallback: !BOOT is a status query
+// only, there is no dual-image switch on the ESP32 path yet.
+bool bootStatus(const char* arg, char* out, size_t cap, void*)
 {
-    // Soft status only — no dual-boot image switch on ESP32 path yet.
     if (!arg || arg[0] == '\0' || std::strcmp(arg, "normal") == 0) {
         std::snprintf(out, cap, "mode=normal");
         return true;
@@ -73,16 +74,24 @@ bool uartBoot(const char* arg, char* out, size_t cap, void*)
 
 } // namespace
 
-UartApplet::UartApplet() = default;
-
-UartApplet::~UartApplet()
+void ConsoleService::refreshHooks()
 {
-    (void)stop();
+    Console::Hooks h{};
+    if (uartEnabled_) {
+        h.tx = uartTx;
+        h.setQuiet = uartQuiet;
+        h.reboot = uartReboot;
+        h.boot = bootStatus;
+    } else if (rpcEnabled_) {
+        // Console replies travel through execLine(); only !BOOT needs a hook.
+        h.boot = bootStatus;
+    }
+    Console::instance().setHooks(h);
 }
 
-esp_err_t UartApplet::start()
+esp_err_t ConsoleService::enableUart()
 {
-    if (state_ == State::Running) {
+    if (uartEnabled_) {
         return ESP_OK;
     }
 
@@ -106,61 +115,114 @@ esp_err_t UartApplet::start()
         driverOwned_ = false;
     }
 
-    Console::Hooks h{};
-    h.tx = uartTx;
-    h.setQuiet = uartQuiet;
-    h.reboot = uartReboot;
-    h.boot = uartBoot;
-    Console::instance().setHooks(h);
+    uartEnabled_ = true;
+    refreshHooks();
 
     const esp_timer_create_args_t args = {
-        .callback = &UartApplet::onPoll,
+        .callback = &ConsoleService::onPoll,
         .arg = this,
         .dispatch_method = ESP_TIMER_TASK,
-        .name = "uart_applet",
+        .name = "app_console",
         .skip_unhandled_events = true,
     };
     esp_err_t err = esp_timer_create(&args, &pollTimer_);
-    if (err != ESP_OK) {
-        return err;
+    if (err == ESP_OK) {
+        err = esp_timer_start_periodic(pollTimer_, kPollUs);
     }
-    err = esp_timer_start_periodic(pollTimer_, kPollUs);
     if (err != ESP_OK) {
-        esp_timer_delete(pollTimer_);
-        pollTimer_ = nullptr;
+        if (pollTimer_) {
+            esp_timer_delete(pollTimer_);
+            pollTimer_ = nullptr;
+        }
+        uartEnabled_ = false;
+        refreshHooks();
+        if (driverOwned_ && uart_is_driver_installed(kPort)) {
+            uart_driver_delete(kPort);
+        }
+        driverOwned_ = false;
         return err;
     }
 
-    state_ = State::Running;
     ESP_LOGD(TAG, "uart%d @ %d", static_cast<int>(kPort), kBaud);
     return ESP_OK;
 }
 
-esp_err_t UartApplet::stop()
+void ConsoleService::disableUart()
 {
     if (pollTimer_) {
         esp_timer_stop(pollTimer_);
         esp_timer_delete(pollTimer_);
         pollTimer_ = nullptr;
     }
-    if (Console::instance().transferActive()) {
-        Console::instance().abortTransfer(false);
-    }
+    abortTransfer(false);
     uartQuiet(false, nullptr);
     if (driverOwned_ && uart_is_driver_installed(kPort)) {
         uart_driver_delete(kPort);
-        driverOwned_ = false;
     }
-    state_ = State::Stopped;
-    return ESP_OK;
+    driverOwned_ = false;
+    uartEnabled_ = false;
+    refreshHooks();
+    ESP_LOGD(TAG, "uart off");
 }
 
-void UartApplet::onPoll(void* arg)
+void ConsoleService::enableRpc()
 {
-    static_cast<UartApplet*>(arg)->poll();
+    if (rpcEnabled_) {
+        return;
+    }
+    rpcEnabled_ = true;
+    refreshHooks();
 }
 
-void UartApplet::poll()
+void ConsoleService::disableRpc()
+{
+    if (!rpcEnabled_) {
+        return;
+    }
+    abortTransfer(false);
+    rpcEnabled_ = false;
+    refreshHooks();
+}
+
+void ConsoleService::abortTransfer(bool sendReply)
+{
+    if (Console::instance().transferActive()) {
+        Console::instance().abortTransfer(sendReply);
+    }
+}
+
+int ConsoleService::execRpc(const char* line, char* out, size_t cap)
+{
+    if (!line || !out || cap == 0) {
+        return -1;
+    }
+    out[0] = '\0';
+    if (!consoleCommandAllowed(line)) {
+        std::snprintf(out, cap, "!ERR command not allowed over RPC\n");
+        return 0;
+    }
+    return Console::instance().execLine(line, out, cap);
+}
+
+int ConsoleService::execTransfer(const char* line, char* out, size_t cap)
+{
+    if (!line || !out || cap == 0) {
+        return -1;
+    }
+    out[0] = '\0';
+    if (!consoleTransferAllowed(line)) {
+        std::snprintf(out, cap, "!ERR transfer line not allowed\n");
+        return 0;
+    }
+    return Console::instance().execLine(line, out, cap);
+}
+
+void ConsoleService::onPoll(void* arg)
+{
+    static_cast<ConsoleService*>(arg)->pollUart();
+}
+
+void ConsoleService::pollUart()
 {
     uint8_t buf[64];
     for (;;) {

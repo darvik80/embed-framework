@@ -547,11 +547,11 @@ void Console::cmdApps() noexcept
     } ctx{{}, 0};
 
     Runtime::instance().forEach(
-        [](Applet& a, void* raw) {
+        [](const CapabilityDef& d, State state, void* raw) {
             auto* c = static_cast<Ctx*>(raw);
             char item[48];
-            const int n = std::snprintf(item, sizeof(item), "%s%s=%s", c->len ? "," : "", a.name(),
-                                        stateName(a.state()));
+            const int n = std::snprintf(item, sizeof(item), "%s%s=%s", c->len ? "," : "",
+                                        d.name, stateName(state));
             if (n > 0 && c->len + static_cast<size_t>(n) < sizeof(c->body) - 1) {
                 std::memcpy(c->body + c->len, item, static_cast<size_t>(n));
                 c->len += static_cast<size_t>(n);

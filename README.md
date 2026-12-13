@@ -42,10 +42,10 @@ components/
   embed_mqtt/         MqttService
   embed_coap/         CoAP/DTLS-PSK client
   embed_http_*/       OTA GET + portal/MJPEG HTTP
-  embed_extra/        Camera, MJPEG, WS2812, led + garland applets
-  embed_applet/       Runtime, Console, uart + rpc
-  embed_lua/          Builtin lua applet + bindings
-  cogitor_iot/        Session, portal, OTA, IotApplet, device RPC
+  embed_extra/        Camera, MJPEG, WS2812, led/garland services
+  embed_applet/       Runtime, capability catalog, Console, uart/rpc
+  embed_lua/          Builtin lua service + bindings
+  cogitor_iot/        Session, portal, OTA, IotService capability, device RPC
   alicloud_* / thingsboard/
 third_party/          libcoap, Lua 5.4 (EXTRA_COMPONENT_DIRS)
 ```
@@ -54,7 +54,7 @@ third_party/          libcoap, Lua 5.4 (EXTRA_COMPONENT_DIRS)
 
 ## Applets (summary)
 
-Full detail: **[docs/applets.md](docs/applets.md)**. Roles:
+Full detail: **[docs/applets.md](docs/applets.md)**. Each applet is a `CapabilityDef` catalog row backed by a service implementing `applet::Capability`; `Runtime` derives state and drives enable/disable. Roles:
 
 ![Applet roles](docs/images/applet-roles.svg)
 
@@ -93,7 +93,7 @@ sequenceDiagram
   M->>M: EventLoop + NVS fctry
   M->>R: create services
   M->>R: startAll()
-  M->>A: mount SPIFFS, register factories
+  M->>A: mount SPIFFS, register catalog rows
   M->>A: bootstrap(transportPref)
   M->>M: registerAppletRpc / registerDeviceRpc
 ```
