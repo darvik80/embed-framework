@@ -178,6 +178,11 @@ bool WifiBridgeService::connected() const
     return impl_ && impl_->netifHasIp();
 }
 
+net::NetLinkTask* WifiBridgeService::netLink() const
+{
+    return impl_ ? impl_->link.get() : nullptr;
+}
+
 void WifiBridgeService::Impl::ipEventHandler(void* arg, esp_event_base_t /*event_base*/,
                                              int32_t event_id, void* event_data)
 {

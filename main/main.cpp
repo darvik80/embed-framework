@@ -37,6 +37,11 @@
 #if defined(CONFIG_EMBED_WIFI_BACKEND_NETBRIDGE_SPI)
 #include "embed_core/wifi_bridge_service.hpp"
 #endif
+#if defined(CONFIG_EMBED_BLE_BACKEND_NETBRIDGE_SPI)
+#include "embed_ble/ble_bridge_service.hpp"
+#elif defined(CONFIG_EMBED_APPLET_BLE) && CONFIG_EMBED_APPLET_BLE
+#include "embed_ble/ble_service.hpp"
+#endif
 
 #include <cstdint>
 #include <cstdio>
@@ -396,6 +401,12 @@ extern "C" void app_main() {
     // Console front-ends behind the `uart` / `rpc` catalog rows.
     registry.createService<embed::applet::ConsoleService>();
 
+#if defined(CONFIG_EMBED_BLE_BACKEND_NETBRIDGE_SPI)
+    registry.createService<embed::BleBridgeService>();
+#elif defined(CONFIG_EMBED_BLE_BACKEND_INTERNAL)
+    registry.createService<embed::BleService>();
+#endif
+
 #if CONFIG_EMBED_MONITOR_LOG
     registry.createService<MonitorService>();
 #endif
@@ -420,6 +431,9 @@ extern "C" void app_main() {
 #endif
 #if EMBED_APPLET_HAS_LUA
         embed::registerLuaApplet(applets);
+#endif
+#if defined(CONFIG_EMBED_APPLET_BLE) && CONFIG_EMBED_APPLET_BLE
+        embed::registerBleApplets(applets);
 #endif
         applets.bootstrap(transportPref);
         if (auto* iot = registry.getService<cogitor::iot::IotService>()) {

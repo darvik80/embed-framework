@@ -1,0 +1,35 @@
+menu "Embed Framework — BLE"
+
+    choice EMBED_BLE_BACKEND
+        prompt "BLE backend"
+        default EMBED_BLE_BACKEND_INTERNAL
+        help
+            Where the BLE radio lives. Internal uses ESP NimBLE on the board.
+            Netbridge drives host-driven GATT on the BW16 or ESP32-C3 peer over
+            the same SPI link as WifiBridgeService (no ESP Bluetooth stack on
+            the host).
+
+        config EMBED_BLE_BACKEND_INTERNAL
+            bool "Internal ESP BLE (NimBLE)"
+            select BT_ENABLED
+            help
+                Peripheral GATT on the ESP radio: provision 0xFFE0 and console
+                0xFFF0 (same UUIDs as the netbridge sample). Also set the
+                Bluetooth host to NimBLE (CONFIG_BT_NIMBLE_ENABLED=y;
+                Bluedroid off) — choice symbols cannot be selected from here.
+
+        config EMBED_BLE_BACKEND_NETBRIDGE_SPI
+            bool "External netbridge peer over SPI (BW16 / ESP32-C3)"
+            depends on EMBED_WIFI_BACKEND_NETBRIDGE_SPI
+    endchoice
+
+    config EMBED_APPLET_BLE
+        bool "Builtin applet: BLE peripheral"
+        default y
+        depends on EMBED_BLE_BACKEND_INTERNAL || EMBED_BLE_BACKEND_NETBRIDGE_SPI
+        help
+            Catalog row `ble`. SoftAP may be unavailable (bridge STA-only), so
+            BLE provisioning + NUS-like console cover local setup.
+            Start with !START ble or NVS autostart.
+
+endmenu

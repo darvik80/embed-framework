@@ -716,13 +716,38 @@ ESP32-S3 board SPI header:
 
 READY is optional (the bridge falls back to 500 ms polling when unconnected).
 Wire ESP **GPIO10** → BW16 **PA26**. SPI uses 18/38/19/5 — do not share them
-with READY. Rebuild BW16 with READY on `PA_26`. Pins are configurable via
-`CONFIG_NETBRIDGE_SPI_*`.
+with READY. Rebuild BW16 with READY on `PA_26`. Pins and SCK rate are configurable via `CONFIG_NETBRIDGE_SPI_*`
+(`CONFIG_NETBRIDGE_SPI_CLOCK_HZ` must match the bridge build:
+`BW16_SPI_CLOCK_HZ` / `NETLINK_SPI_CLOCK_HZ`, default 5 MHz).
 
 Credentials are resolved the same way as `WifiService` (NVS `fctry`, then
 `CONFIG_EMBED_WIFI_SSID` / `CONFIG_EMBED_WIFI_PASSWORD`). SoftAP config portal
-is not available over the bridge (STA only); provisioning requires NVS or
-Kconfig credentials.
+is not available over the bridge (STA only). Prefer BLE provisioning on the
+BW16 radio — see BLE bridge below.
+
+#### BLE backends
+
+`CONFIG_EMBED_BLE_BACKEND_*` mirrors WiFi:
+
+| Backend | Service | Radio |
+|---------|---------|--------|
+| `INTERNAL` | `BleService` | ESP NimBLE (board BLE) |
+| `NETBRIDGE_SPI` | `BleBridgeService` : `BleService` | BW16 or ESP32-C3 via netlink (no host BT stack) |
+
+Consumers and the `ble` applet always use `getService<BleService>()`. Sample GATT
+is the same on both backends: provision `0xFFE0` (SSID `0xFFE1`, password
+`0xFFE2`, apply `0xFFE3`) and console `0xFFF0` (RX `0xFFF1`, TX notify `0xFFF2`).
+Advertise name `embed-XXXX`. `CONFIG_EMBED_APPLET_BLE` adds the catalog row;
+start with `!START ble` or NVS autostart.
+
+INTERNAL selects `BT_ENABLED`; set the Bluetooth host to **NimBLE**
+(`CONFIG_BT_NIMBLE_ENABLED=y`, Bluedroid off — host is a Kconfig choice and
+cannot be forced via `select`). Overlay:
+`sdkconfig.defaults.ble_internal` with
+`idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.ble_internal" reconfigure`.
+NETBRIDGE requires `CONFIG_EMBED_WIFI_BACKEND_NETBRIDGE_SPI` and a peer that
+advertises `kFeatureBle` (BW16 Ameba stack or ESP32-C3 `BridgeBle`/NimBLE). SoftAP
+unavailable on the bridge — BLE covers provisioning.
 
 ### 5.4 MqttCredentials & MqttService
 

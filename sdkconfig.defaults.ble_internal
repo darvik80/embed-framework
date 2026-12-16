@@ -1,0 +1,12 @@
+# Overlay for board-local ESP NimBLE (merge with sdkconfig.defaults):
+#   idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.ble_internal" reconfigure
+#
+# Conflicts with CONFIG_EMBED_BLE_BACKEND_NETBRIDGE_SPI — pick one BLE backend.
+
+CONFIG_EMBED_BLE_BACKEND_INTERNAL=y
+# CONFIG_EMBED_BLE_BACKEND_NETBRIDGE_SPI is not set
+CONFIG_EMBED_APPLET_BLE=y
+
+CONFIG_BT_ENABLED=y
+# CONFIG_BT_BLUEDROID_ENABLED is not set
+CONFIG_BT_NIMBLE_ENABLED=y

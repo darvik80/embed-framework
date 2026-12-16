@@ -44,6 +44,12 @@
 #define EMBED_APPLET_HAS_LUA 0
 #endif
 
+#if defined(CONFIG_EMBED_APPLET_BLE) && CONFIG_EMBED_APPLET_BLE
+#define EMBED_APPLET_HAS_BLE 1
+#else
+#define EMBED_APPLET_HAS_BLE 0
+#endif
+
 #if !EMBED_APPLET_HAS_MQTT && !EMBED_APPLET_HAS_COAP
 #error "At least one of EMBED_APPLET_MQTT / EMBED_APPLET_COAP must be enabled"
 #endif

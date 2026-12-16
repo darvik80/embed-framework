@@ -8,11 +8,11 @@ cmake_minimum_required(VERSION 3.16)
 # include(project.cmake) so the IDF component scanner finds them.
 set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/third_party")
 
-# netbridge_esp32 exposes the external Wi-Fi bridge over UART/SPI.
+# netbridge_esp32 exposes the external Wi-Fi/BLE bridge over UART/SPI.
 include(FetchContent)
 FetchContent_Declare(netbridge
     GIT_REPOSITORY https://github.com/darvik80/netbridge.git
-    GIT_TAG eb7a68a
+    GIT_TAG v0.3.0
     GIT_SHALLOW TRUE
     SOURCE_SUBDIR hosts/esp32)
 FetchContent_MakeAvailable(netbridge)

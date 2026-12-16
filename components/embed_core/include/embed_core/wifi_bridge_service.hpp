@@ -4,6 +4,10 @@
 
 #include <memory>
 
+namespace net {
+class NetLinkTask;
+}
+
 namespace embed {
 
 /// Wi-Fi service backed by an external netbridge peer (BW16 / ESP32-C3) over SPI.
@@ -32,6 +36,9 @@ public:
 
     /// true while the bridge netif holds a DHCP lease.
     bool connected() const;
+
+    /// Underlying netlink task (BLE CtrlOp / Evt live here). nullptr before start.
+    net::NetLinkTask* netLink() const;
 
 private:
     struct Impl;

@@ -3,6 +3,7 @@ set(MAIN_REQUIRES
     embed_core
     embed_mqtt
     embed_extra
+    embed_ble
     cogitor_iot
     embed_applet
     embed_lua
