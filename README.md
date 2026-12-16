@@ -111,10 +111,18 @@ Transport switch: `applet` `transport.set` persists NVS, answers `scheduled`, re
 ```bash
 idf.py set-target esp32s3
 idf.py menuconfig    # Embed Framework · Embed Applets · Cogitor IoT
-idf.py build flash monitor
+idf.py build
 ```
 
-Secure Boot + flash encryption builds require a signed app image and encrypted write (`--encrypt`) for the app (and partition table when applicable). Intentional factory reset: hold **BOOT** (~3 s). SoftAP portal recovery while the PC stays on LAN Wi‑Fi: UART `!RESTORE`.
+Secure Boot + flash encryption (this bench): **do not** use plain `idf.py flash`.
+Sign + encrypt-write the app — see [docs/flash-secure.md](docs/flash-secure.md) or:
+
+```powershell
+.\scripts\flash_secure.ps1          # default COM7
+.\scripts\flash_secure.ps1 -Port COMx
+```
+
+Factory reset via BOOT is currently disabled (`CONFIG_EMBED_CONFIG_RESET_GPIO=-1`). SoftAP portal recovery while the PC stays on LAN Wi‑Fi: UART `!RESTORE`.
 
 Menuconfig gates: `CONFIG_EMBED_APPLET_{MQTT,COAP,UART,RPC,LUA,…}` and `COGITOR_IOT_*` feature bits. `sdkconfig.defaults` assumes **octal** PSRAM (N8R8) with `CONFIG_SPIRAM_IGNORE_NOTFOUND`. Keep secrets in local `sdkconfig` / NVS — not in git.
 

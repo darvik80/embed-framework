@@ -9,6 +9,11 @@
 #include "freertos/task.h"
 #include "freertos/idf_additions.h"
 
+#if defined(CONFIG_EMBED_WIFI_BACKEND_NETBRIDGE_SPI)
+#include "embed/registry.hpp"
+#include "embed_core/wifi_bridge_service.hpp"
+#endif
+
 #if CONFIG_EMBED_METRICS_ENABLE_STORAGE
 #include "esp_partition.h"
 #include "esp_spiffs.h"
@@ -232,6 +237,23 @@ void MetricsService::collectStorageInfo(MetricsCollected& msg) {
 }
 
 void MetricsService::collectWifiInfo(MetricsCollected& msg) {
+#if defined(CONFIG_EMBED_WIFI_BACKEND_NETBRIDGE_SPI)
+    auto* bridge = ServiceRegistry::instance().getService<WifiBridgeService>();
+    if (!bridge || !bridge->connected()) {
+        return;
+    }
+    msg.wifiConnected = true;
+    msg.wifiRssi = bridge->rssi();
+
+    esp_netif_t* netif = esp_netif_get_handle_from_ifkey("NETBRIDGE_DEF");
+    if (netif) {
+        esp_netif_ip_info_t ipInfo{};
+        if (esp_netif_get_ip_info(netif, &ipInfo) == ESP_OK) {
+            snprintf(msg.wifiIp.data(), msg.wifiIp.capacity() + 1,
+                     IPSTR, IP2STR(&ipInfo.ip));
+        }
+    }
+#else
     wifi_ap_record_t apInfo;
     if (esp_wifi_sta_get_ap_info(&apInfo) == ESP_OK) {
         msg.wifiConnected = true;
@@ -247,6 +269,7 @@ void MetricsService::collectWifiInfo(MetricsCollected& msg) {
             }
         }
     }
+#endif
 }
 
 void MetricsService::collectCustomMetrics(MetricsCollected& msg) {

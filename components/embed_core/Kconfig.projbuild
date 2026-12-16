@@ -1,5 +1,21 @@
 menu "Embed Framework — WiFi Configuration"
 
+    choice EMBED_WIFI_BACKEND
+        prompt "WiFi backend"
+        default EMBED_WIFI_BACKEND_INTERNAL
+        help
+            Where the Wi-Fi radio lives. The internal backend uses the ESP32
+            radio directly. The netbridge backend uses the netbridge_esp32 host
+            component to drive an external bridge (BW16 / ESP32-C3) over the
+            SPI header; the board's own Wi-Fi stays unused.
+
+        config EMBED_WIFI_BACKEND_INTERNAL
+            bool "Internal ESP32 Wi-Fi"
+
+        config EMBED_WIFI_BACKEND_NETBRIDGE_SPI
+            bool "External netbridge peer over SPI (BW16)"
+    endchoice
+
     config EMBED_WIFI_SSID
         string "WiFi SSID"
         default "MyNetwork"

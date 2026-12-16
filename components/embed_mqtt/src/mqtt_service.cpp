@@ -4,6 +4,8 @@
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #if defined(CONFIG_MQTT_PROTOCOL_5)
 #include "mqtt5_client.h"
 #endif
@@ -13,7 +15,6 @@
 #if defined(CONFIG_MQTT_PROTOCOL_5) && defined(CONFIG_EMBED_MQTT_PROTOCOL_5) && \
     CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX > 0
 #include "embed_mqtt/topic_alias_map.hpp"
-#include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #endif
 
@@ -104,6 +105,9 @@ void MqttService::onWifiConnected(const WifiConnected& /*msg*/, void* ctx) {
 void MqttService::onWifiDisconnected(const WifiDisconnected& /*msg*/, void* ctx) {
     auto* self = static_cast<MqttService*>(ctx);
     ESP_LOGW(TAG, "wifi down -> stop");
+    if (self->reconnectTimer_) {
+        esp_timer_stop(self->reconnectTimer_);
+    }
     self->handle(MqttStopEvent{});
 }
 
@@ -175,11 +179,17 @@ void MqttService::onStateChanged(const TransitionTo<MqttDisconnectedState>&) {
 
 void MqttService::onStateChanged(const TransitionTo<MqttIdleState>&) {
     ESP_LOGD(TAG_SM, "idle");
+    if (reconnectTimer_) {
+        esp_timer_stop(reconnectTimer_);
+    }
     destroyMqttClient();
 }
 
 void MqttService::onStateChanged(const TransitionTo<MqttErrorState>&) {
     ESP_LOGD(TAG_SM, "error");
+    if (reconnectTimer_) {
+        esp_timer_stop(reconnectTimer_);
+    }
     if (std::holds_alternative<MqttConnectedState*>(getPrevState())) {
         onDisconnected.emit(MqttDisconnected{});
     }
@@ -315,7 +325,22 @@ void MqttService::destroyMqttClient() {
     }
 #endif
     if (client_) {
-        esp_mqtt_client_stop(client_);
+        // esp_mqtt_client_start() creates the task before the task sets
+        // client->run. A wifi-down stop in that window returns
+        // "not started" and destroy would free status_bits while mqtt_task
+        // still runs → spinlock assert in xEventGroupClearBits. Retry stop
+        // until the task has either exited or never appeared.
+        esp_err_t stopErr = ESP_FAIL;
+        for (int i = 0; i < 100; ++i) {
+            stopErr = esp_mqtt_client_stop(client_);
+            if (stopErr == ESP_OK) {
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+        if (stopErr != ESP_OK) {
+            ESP_LOGW(TAG, "stop race unresolved, destroying anyway");
+        }
         esp_mqtt_client_destroy(client_);
         client_ = nullptr;
     }

@@ -691,6 +691,39 @@ registry.startAll();
 // Config portal HTTP available at http://192.168.4.1/
 ```
 
+#### External WiFi bridge (BW16 over SPI)
+
+Set `CONFIG_EMBED_WIFI_BACKEND_NETBRIDGE_SPI=y` to route WiFi through an
+external BW16 (RTL8720DN) running the netbridge BW16 firmware instead of the
+ESP32 radio. `WifiBridgeService` derives from `WifiService` and is registered
+in its place, so consumers (`MqttService`, config portal, metrics) keep working
+against `getService<WifiService>()`.
+
+The netbridge component is fetched from GitHub at configure time
+(`FetchContent`, `https://github.com/darvik80/netbridge.git`) and built with
+`NETLINK_TRANSPORT=spi`. The defaults in `sdkconfig.defaults` match the
+ESP32-S3 board SPI header:
+
+| Signal | ESP32-S3 GPIO | BW16 pin |
+|--------|---------------|----------|
+| SCK    | 18            | PA14     |
+| MOSI   | 38            | PA12     |
+| MISO   | 19            | PA13     |
+| CS     | 5             | PA15     |
+| READY  | 10            | PA26     |
+| GND    | GND           | GND      |
+| 3V3    | 3V3           | 3V3      |
+
+READY is optional (the bridge falls back to 500 ms polling when unconnected).
+Wire ESP **GPIO10** → BW16 **PA26**. SPI uses 18/38/19/5 — do not share them
+with READY. Rebuild BW16 with READY on `PA_26`. Pins are configurable via
+`CONFIG_NETBRIDGE_SPI_*`.
+
+Credentials are resolved the same way as `WifiService` (NVS `fctry`, then
+`CONFIG_EMBED_WIFI_SSID` / `CONFIG_EMBED_WIFI_PASSWORD`). SoftAP config portal
+is not available over the bridge (STA only); provisioning requires NVS or
+Kconfig credentials.
+
 ### 5.4 MqttCredentials & MqttService
 
 #### MqttCredentials (abstract interface)

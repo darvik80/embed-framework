@@ -34,6 +34,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
+#if defined(CONFIG_EMBED_WIFI_BACKEND_NETBRIDGE_SPI)
+#include "embed_core/wifi_bridge_service.hpp"
+#endif
 
 #include <cstdint>
 #include <cstdio>
@@ -314,7 +317,11 @@ extern "C" void app_main() {
     }
 
     auto& registry = embed::ServiceRegistry::instance();
+#if defined(CONFIG_EMBED_WIFI_BACKEND_NETBRIDGE_SPI)
+    auto* wifi = registry.createService<embed::WifiBridgeService>();
+#else
     auto* wifi = registry.createService<embed::WifiService>();
+#endif
     if (portal) {
         wifi->enableSoftAp();
     }

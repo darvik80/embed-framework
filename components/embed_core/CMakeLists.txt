@@ -1,3 +1,23 @@
+set(embed_core_requires
+    embed
+    esp_wifi
+    esp_netif
+    esp_event
+    nvs_flash
+    esp_partition
+    esp_timer
+    esp_system
+    log
+    freertos
+    esp_driver_gpio
+    app_update
+    netbridge_esp32
+)
+
+if(CONFIG_EMBED_WIFI_BACKEND_NETBRIDGE_SPI)
+    set(embed_core_bridge_src "src/wifi_bridge_service.cpp")
+endif()
+
 idf_component_register(
     SRCS
         "src/wifi_service.cpp"
@@ -5,21 +25,11 @@ idf_component_register(
         "src/nvs_store.cpp"
         "src/device_settings.cpp"
         "src/firmware_slot.cpp"
+        ${embed_core_bridge_src}
     INCLUDE_DIRS
         "include"
     REQUIRES
-        embed
-        esp_wifi
-        esp_netif
-        esp_event
-        nvs_flash
-        esp_partition
-        esp_timer
-        esp_system
-        log
-        freertos
-        esp_driver_gpio
-        app_update
+        ${embed_core_requires}
     PRIV_REQUIRES
         spiffs
         mbedtls
