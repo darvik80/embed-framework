@@ -9,14 +9,20 @@ cmake_minimum_required(VERSION 3.16)
 set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/third_party")
 
 # netbridge_esp32 exposes the external Wi-Fi/BLE bridge over UART/SPI.
-include(FetchContent)
-FetchContent_Declare(netbridge
-    GIT_REPOSITORY https://github.com/darvik80/netbridge.git
-    GIT_TAG v0.3.0
-    GIT_SHALLOW TRUE
-    SOURCE_SUBDIR hosts/esp32)
-FetchContent_MakeAvailable(netbridge)
-list(APPEND EXTRA_COMPONENT_DIRS "${netbridge_SOURCE_DIR}/hosts/esp32")
+# Prefer sibling checkout under embed-dev; otherwise fetch the pinned tag.
+set(_NETBRIDGE_SIBLING "${CMAKE_CURRENT_LIST_DIR}/../netbridge")
+if(EXISTS "${_NETBRIDGE_SIBLING}/hosts/esp32")
+    list(APPEND EXTRA_COMPONENT_DIRS "${_NETBRIDGE_SIBLING}/hosts/esp32")
+else()
+    include(FetchContent)
+    FetchContent_Declare(netbridge
+        GIT_REPOSITORY https://github.com/darvik80/netbridge.git
+        GIT_TAG v0.3.0
+        GIT_SHALLOW TRUE
+        SOURCE_SUBDIR hosts/esp32)
+    FetchContent_MakeAvailable(netbridge)
+    list(APPEND EXTRA_COMPONENT_DIRS "${netbridge_SOURCE_DIR}/hosts/esp32")
+endif()
 
 # The BW16 bridge runs as SPI master; netbridge_esp32 must use the same PHY.
 set(NETLINK_TRANSPORT "spi" CACHE STRING "netlink physical link: uart or spi")
