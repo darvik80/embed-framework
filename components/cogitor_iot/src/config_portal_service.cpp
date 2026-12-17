@@ -506,7 +506,7 @@ void ConfigPortalService::start()
 {
     auto* wifi = embed::ServiceRegistry::instance().getService<embed::WifiService>();
     const bool ap = wifi && wifi->softApEnabled();
-#if !defined(CONFIG_EMBED_CONFIG_HTTP_STA) || CONFIG_EMBED_CONFIG_HTTP_STA
+#if defined(CONFIG_EMBED_CONFIG_HTTP_STA) && CONFIG_EMBED_CONFIG_HTTP_STA
     const bool staHttp = true;
 #else
     const bool staHttp = false;

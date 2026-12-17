@@ -1,0 +1,16 @@
+menu "Embed HTTP demo"
+
+    config EMBED_HTTP_DEMO
+        bool "HTTP demo server (STM32-like /api/status, /api/led, /ip)"
+        default y
+        help
+            App-level HttpDemoService + applet catalog row `http` in main/.
+            Serves a small HTML landing and JSON status/LED routes like stm32-appcore.
+
+    config EMBED_HTTP_DEMO_PORT
+        int "HTTP demo listen port"
+        depends on EMBED_HTTP_DEMO
+        range 1 65535
+        default 80
+
+endmenu

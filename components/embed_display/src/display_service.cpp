@@ -316,6 +316,97 @@ namespace embed::display
         return true;
     }
 
+    void DisplayService::ensureSoftFb()
+    {
+        if (softFb_ || width_ <= 0 || height_ <= 0) {
+            return;
+        }
+        const size_t bytes =
+            static_cast<size_t>(width_) * static_cast<size_t>(height_) *
+            sizeof(uint16_t);
+        softFb_ = static_cast<uint16_t*>(
+            heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!softFb_) {
+            softFb_ = static_cast<uint16_t*>(
+                heap_caps_malloc(bytes, MALLOC_CAP_8BIT));
+        }
+        if (softFb_) {
+            for (size_t i = 0; i < bytes / sizeof(uint16_t); ++i) {
+                softFb_[i] = 0;
+            }
+            ESP_LOGI(TAG, "soft FB %dx%d (%u B)", width_, height_,
+                     static_cast<unsigned>(bytes));
+        } else {
+            ESP_LOGW(TAG, "soft FB OOM — readRgb565 unavailable");
+        }
+    }
+
+    void DisplayService::fillSoftFb(uint16_t native)
+    {
+        if (!softFb_) {
+            return;
+        }
+        const size_t n =
+            static_cast<size_t>(width_) * static_cast<size_t>(height_);
+        for (size_t i = 0; i < n; ++i) {
+            softFb_[i] = native;
+        }
+    }
+
+    void DisplayService::stampSoftFb(int x, int y, int w, int h,
+                                     const uint16_t* native, int stride)
+    {
+        if (!softFb_ || !native || w <= 0 || h <= 0) {
+            return;
+        }
+        int x1 = x, y1 = y, x2 = x + w, y2 = y + h;
+        if (x1 < 0) x1 = 0;
+        if (y1 < 0) y1 = 0;
+        if (x2 > width_) x2 = width_;
+        if (y2 > height_) y2 = height_;
+        if (x1 >= x2 || y1 >= y2) {
+            return;
+        }
+        if (stride < w) {
+            stride = w;
+        }
+        for (int row = y1; row < y2; ++row) {
+            const uint16_t* src = native + (row - y) * stride + (x1 - x);
+            uint16_t* dst = softFb_ + row * width_ + x1;
+            for (int col = 0; col < x2 - x1; ++col) {
+                dst[col] = src[col];
+            }
+        }
+    }
+
+    bool DisplayService::readRgb565(int x, int y, int w, int h,
+                                    uint16_t* out) const
+    {
+        if (!softFb_ || !out || w <= 0 || h <= 0) {
+            return false;
+        }
+        int x1 = x, y1 = y, x2 = x + w, y2 = y + h;
+        if (x1 < 0) x1 = 0;
+        if (y1 < 0) y1 = 0;
+        if (x2 > width_) x2 = width_;
+        if (y2 > height_) y2 = height_;
+        if (x1 >= x2 || y1 >= y2) {
+            return false;
+        }
+        // Caller expects full w*h; only exact match after clip supported.
+        if (x1 != x || y1 != y || (x2 - x1) != w || (y2 - y1) != h) {
+            return false;
+        }
+        for (int row = 0; row < h; ++row) {
+            const uint16_t* src = softFb_ + (y + row) * width_ + x;
+            uint16_t* dst = out + row * w;
+            for (int col = 0; col < w; ++col) {
+                dst[col] = src[col];
+            }
+        }
+        return true;
+    }
+
     // ── Fill screen with solid colour ──────────────────────────────────────
 
     void DisplayService::fillColour(uint16_t c)
@@ -337,6 +428,7 @@ namespace embed::display
                                       line);
         }
         heap_caps_free(line);
+        fillSoftFb(c);
     }
 
     // ── Draw text (8×8 bitmap font) ────────────────────────────────────────
@@ -410,6 +502,7 @@ namespace embed::display
             esp_lcd_panel_draw_bitmap(panel, x1, row, x2, row + 1, line);
         }
         heap_caps_free(line);
+        stampSoftFb(x, y, w, h, rgb565, w);
     }
 
     // ── Draw PNG from memory buffer ────────────────────────────────────────
@@ -526,14 +619,18 @@ namespace embed::display
 
         uint16_t* line = static_cast<uint16_t*>(
             heap_caps_malloc(dw * sizeof(uint16_t), MALLOC_CAP_DMA));
-        if (!line)
+        uint16_t* nativeLine = static_cast<uint16_t*>(
+            heap_caps_malloc(dw * sizeof(uint16_t), MALLOC_CAP_8BIT));
+        if (!line || !nativeLine)
         {
+            heap_caps_free(line);
+            heap_caps_free(nativeLine);
             free(rgba);
             return false;
         }
 
-        // Bilinear resample row-by-row, alpha-blend over white, then
-        // pack to RGB565 with a Bayer dither to fight 5/6/5 banding.
+        // Bilinear resample row-by-row, alpha-blend over dark bg, then
+        // pack to RGB565 (panel BE + soft-FB native).
         for (int dy = 0; dy < dh; ++dy)
         {
             const int ly = oy + dy;
@@ -583,9 +680,11 @@ namespace embed::display
                     b = (b * a + bb * (255 - a)) / 255;
                 }
 
-                line[dx] = panel565(rgb565(static_cast<uint8_t>(r),
-                                           static_cast<uint8_t>(g),
-                                           static_cast<uint8_t>(b)));
+                const uint16_t native = rgb565(static_cast<uint8_t>(r),
+                                               static_cast<uint8_t>(g),
+                                               static_cast<uint8_t>(b));
+                nativeLine[dx] = native;
+                line[dx] = panel565(native);
             }
 
             int lx = ox;
@@ -596,10 +695,12 @@ namespace embed::display
             {
                 esp_lcd_panel_draw_bitmap(panel, lx, ly, x2, ly + 1,
                                           line + (lx - ox));
+                stampSoftFb(lx, ly, x2 - lx, 1, nativeLine + (lx - ox), dw);
             }
         }
 
         heap_caps_free(line);
+        heap_caps_free(nativeLine);
         free(rgba);
         return true;
     }
@@ -635,6 +736,7 @@ namespace embed::display
         }
 
         heap_caps_free(line);
+        stampSoftFb(x, y, w, h, rgb565, w);
     }
 
     // ── GIF animation ──────────────────────────────────────────────────────
@@ -696,10 +798,10 @@ namespace embed::display
             ESP_LOGE(TAG, "initPanel failed!");
             return;
         }
-        // Panel is left filled with white (from initPanel) so it never
-        // boots with random garbage. The application is responsible
-        // for choosing what to render via showAsset().
-        ESP_LOGI(TAG, "display started — %dx%d", width_, height_);
+        ensureSoftFb();
+        // Panel cleared in initPanel; soft FB starts black to match.
+        ESP_LOGI(TAG, "display started — %dx%d softFb=%s", width_, height_,
+                 softFb_ ? "yes" : "no");
     }
 
     void DisplayService::stop()
@@ -719,6 +821,11 @@ namespace embed::display
             esp_lcd_panel_del(panel);
             panelHandle_ = nullptr;
             ESP_LOGI(TAG, "display stopped");
+        }
+        if (softFb_)
+        {
+            heap_caps_free(softFb_);
+            softFb_ = nullptr;
         }
     }
 } // namespace embed::display

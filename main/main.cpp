@@ -42,6 +42,9 @@
 #elif defined(CONFIG_EMBED_APPLET_BLE) && CONFIG_EMBED_APPLET_BLE
 #include "embed_ble/ble_service.hpp"
 #endif
+#if EMBED_APPLET_HAS_HTTP
+#include "http_demo_service.hpp"
+#endif
 
 #include <cstdint>
 #include <cstdio>
@@ -407,6 +410,10 @@ extern "C" void app_main() {
     registry.createService<embed::BleService>();
 #endif
 
+#if EMBED_APPLET_HAS_HTTP
+    registry.createService<embed::HttpDemoService>();
+#endif
+
 #if CONFIG_EMBED_MONITOR_LOG
     registry.createService<MonitorService>();
 #endif
@@ -418,6 +425,13 @@ extern "C" void app_main() {
 
     // Services must start before applet bootstrap (e.g. LedStripService::attach needs hw_).
     registry.startAll();
+
+#if EMBED_APPLET_HAS_HTTP
+    // Demo HTTP always on when Wi‑Fi STA/AP is up (same idea as STM32 SITE_SUPPORT/http).
+    if (auto* httpDemo = registry.getService<embed::HttpDemoService>()) {
+        httpDemo->enable();
+    }
+#endif
 
     if (mqttOk) {
         auto& applets = embed::applet::Runtime::instance();
@@ -434,6 +448,9 @@ extern "C" void app_main() {
 #endif
 #if defined(CONFIG_EMBED_APPLET_BLE) && CONFIG_EMBED_APPLET_BLE
         embed::registerBleApplets(applets);
+#endif
+#if EMBED_APPLET_HAS_HTTP
+        embed::registerHttpDemoApplet(applets);
 #endif
         applets.bootstrap(transportPref);
         if (auto* iot = registry.getService<cogitor::iot::IotService>()) {

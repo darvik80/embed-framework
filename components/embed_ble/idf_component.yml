@@ -1,4 +1,4 @@
-version: "1.3.0"
+version: "1.4.2"
 description: "Host-driven BLE peripheral via netbridge (BW16 radio, no ESP NimBLE)"
 dependencies:
   idf:

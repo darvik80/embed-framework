@@ -151,17 +151,24 @@ esp_err_t setConfigPortalRequested(bool on)
 
 bool needsConfigPortal()
 {
-    if (isConfigPortalRequested()) {
-        return true;
-    }
     if (wifiSettingsPresent()) {
         return false;
     }
 #ifdef CONFIG_EMBED_WIFI_SSID
+    // Seeded builds (lab SSID in sdkconfig): do not trap SoftAP after
+    // flash / EN-RST burst factory-reset — sticky portal flag would kill MQTT
+    // until someone joins SoftAP (and switching host PC WiFi is forbidden).
     if (CONFIG_EMBED_WIFI_SSID[0] != '\0') {
+        if (isConfigPortalRequested()) {
+            ESP_LOGW(TAG, "portal flag cleared — Kconfig WiFi seed present");
+            (void)setConfigPortalRequested(false);
+        }
         return false;
     }
 #endif
+    if (isConfigPortalRequested()) {
+        return true;
+    }
     return true;
 }
 

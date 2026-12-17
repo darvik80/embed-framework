@@ -31,10 +31,13 @@ esp_err_t HttpServer::startOnPort(uint16_t port)
 esp_err_t HttpServer::stop()
 {
     if (!handle_) {
+        slots_.clear();
         return ESP_OK;
     }
     esp_err_t err = httpd_stop(handle_);
     handle_ = nullptr;
+    // Drop lambdas only after httpd workers are gone.
+    slots_.clear();
     return err;
 }
 
@@ -44,6 +47,12 @@ esp_err_t HttpServer::registerUri(const httpd_uri_t& uri)
         return ESP_ERR_INVALID_STATE;
     }
     return httpd_register_uri_handler(handle_, &uri);
+}
+
+esp_err_t HttpServer::dispatch(httpd_req_t* req)
+{
+    auto* slot = static_cast<Slot*>(req->user_ctx);
+    return slot ? slot->call(req) : ESP_FAIL;
 }
 
 } // namespace embed

@@ -61,6 +61,14 @@ public:
     /// row-by-row copy straight to the panel.
     void drawRgb565(int x, int y, int w, int h, const uint16_t* rgb565);
 
+    /// Copy native RGB565 from the soft framebuffer (mirrors panel draws).
+    /// Returns false if soft FB missing / OOM / empty rect after clip.
+    bool readRgb565(int x, int y, int w, int h, uint16_t* out) const;
+
+    int width() const { return width_; }
+    int height() const { return height_; }
+    bool hasSoftFramebuffer() const { return softFb_ != nullptr; }
+
     /// Start playing an animated GIF at (x, y).
     /// The data buffer must remain valid for the lifetime of playback.
     /// Stops any previously running GIF animation.
@@ -71,10 +79,15 @@ public:
 
 private:
     bool initPanel();
+    void ensureSoftFb();
+    void stampSoftFb(int x, int y, int w, int h,
+                     const uint16_t* native, int stride);
+    void fillSoftFb(uint16_t native);
 
     void* panelHandle_ = nullptr;   ///< esp_lcd_panel_handle_t
     int width_  = 0;
     int height_ = 0;
+    uint16_t* softFb_ = nullptr;    ///< native RGB565 mirror (PSRAM if possible)
     GifAnimator gifAnim_;
 };
 

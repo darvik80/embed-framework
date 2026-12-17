@@ -1,4 +1,4 @@
-version: "1.3.0"
+version: "1.4.2"
 description: "ThingsBoard MQTT device API for embed-framework"
 dependencies:
   idf: ">=5.5"

@@ -50,6 +50,12 @@
 #define EMBED_APPLET_HAS_BLE 0
 #endif
 
+#if defined(CONFIG_EMBED_HTTP_DEMO) && CONFIG_EMBED_HTTP_DEMO
+#define EMBED_APPLET_HAS_HTTP 1
+#else
+#define EMBED_APPLET_HAS_HTTP 0
+#endif
+
 #if !EMBED_APPLET_HAS_MQTT && !EMBED_APPLET_HAS_COAP
 #error "At least one of EMBED_APPLET_MQTT / EMBED_APPLET_COAP must be enabled"
 #endif

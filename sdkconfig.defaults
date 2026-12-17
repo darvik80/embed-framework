@@ -89,7 +89,8 @@ CONFIG_EMBED_CONFIG_RESET_GPIO=-1
 CONFIG_EMBED_CONFIG_RESET_HOLD_MS=3000
 CONFIG_EMBED_CONFIG_RST_BURST_COUNT=3
 CONFIG_EMBED_CONFIG_RST_BURST_CLEAR_MS=10000
-CONFIG_EMBED_CONFIG_HTTP_STA=y
+# SoftAP portal only — STA:80 kept free for HTTP demo (STM32-like routes).
+# CONFIG_EMBED_CONFIG_HTTP_STA is not set
 CONFIG_EMBED_CONFIG_HTTP_PORT=80
 
 # WS2812 LED strips — GPIO bound at runtime (led_attach / attach())
@@ -122,11 +123,16 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 # CoAP Observe notifications are dispatched on the default event loop (sys_evt); its 3 KB default overflowed under the Cogitor handlers.
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=8192
 
-# Release-quiet logs: INFO runtime default; strip DEBUG/VERBOSE from binary.
-# Raise CONFIG_LOG_MAXIMUM_LEVEL locally when debugging.
+# Logging — keep in sync with tools/sdkconfig.logging.defaults
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 CONFIG_LOG_MAXIMUM_LEVEL_INFO=y
+# CONFIG_LOG_COLORS is not set
+CONFIG_LOG_TIMESTAMP_SOURCE_RTOS=y
 # CONFIG_EMBED_MONITOR_LOG is not set
+
+# STM32-like HTTP demo (/api/status, /api/led, /ip) — applet `http`.
+CONFIG_EMBED_HTTP_DEMO=y
+CONFIG_EMBED_HTTP_DEMO_PORT=80
 
 # Downlink blob cap (PSRAM boards); DRAM-only clamps to NO_PSRAM at runtime.
 CONFIG_EMBED_PAYLOAD_MAX=4096
