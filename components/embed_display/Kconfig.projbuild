@@ -1,0 +1,88 @@
+menu "Embed — Display (SPI LCD)"
+
+    choice EMBED_DISPLAY_DRIVER
+        prompt "LCD controller"
+        default EMBED_DISPLAY_DRIVER_GC9A01
+        help
+            Panel driver IC. bar-tech face uses 1.28" round GC9A01.
+
+        config EMBED_DISPLAY_DRIVER_GC9A01
+            bool "GC9A01 (round 1.28\" 240x240)"
+        config EMBED_DISPLAY_DRIVER_ST7789
+            bool "ST7789"
+    endchoice
+
+    config EMBED_DISPLAY_LCD_WIDTH
+        int "LCD width (pixels)"
+        default 240
+        range 128 320
+
+    config EMBED_DISPLAY_LCD_HEIGHT
+        int "LCD height (pixels)"
+        default 240
+        range 128 320
+
+    config EMBED_DISPLAY_SPI_SCK
+        int "SPI clock GPIO (SCL/SCK)"
+        default 11
+        range -1 48
+        help
+            YD-ESP32-S3 + GC9A01 ribbon: yellow → GPIO11.
+
+    config EMBED_DISPLAY_SPI_MOSI
+        int "SPI data GPIO (SDA/MOSI)"
+        default 10
+        range -1 48
+        help
+            YD-ESP32-S3 + GC9A01 ribbon: orange → GPIO10.
+
+    config EMBED_DISPLAY_PIN_DC
+        int "Data/Command GPIO (DC)"
+        default 5
+        range -1 48
+        help
+            Must be an output-capable pin. GPIO46 on ESP32-S3 is input-only —
+            do not use 46 for DC. Recommended: move brown DC wire to GPIO5
+            (photo had DC on 46).
+
+    config EMBED_DISPLAY_PIN_CS
+        int "Chip-Select GPIO (CS)"
+        default 3
+        range -1 48
+        help
+            YD-ESP32-S3 + GC9A01 ribbon: white → GPIO3.
+
+    config EMBED_DISPLAY_PIN_RST
+        int "Reset GPIO (RST)"
+        default 9
+        range -1 48
+        help
+            YD-ESP32-S3 + GC9A01 ribbon: red → GPIO9. -1 = software reset only.
+
+    config EMBED_DISPLAY_PIN_BLK
+        int "Backlight GPIO (BLK)"
+        default 12
+        range -1 48
+        help
+            Black BLK wire. -1 = leave floating / always-on hardware.
+            Default GPIO12 (photo: blue was next to 12 — confirm wiring).
+
+    config EMBED_DISPLAY_SPI_MODE
+        int "SPI mode (0..3)"
+        default 0
+        range 0 3
+        help
+            GC9A01 typically mode 0; ST7789 boards sometimes need mode 3.
+
+    config EMBED_DISPLAY_SPI_MHZ
+        int "SPI pixel clock (MHz)"
+        default 40
+        range 10 80
+
+    config EMBED_DISPLAY_INVERT_COLOR
+        bool "Invert panel colors"
+        default n
+        help
+            ST7789 often needs invert; GC9A01 usually not.
+
+endmenu

@@ -25,6 +25,8 @@ set(COGITOR_REQUIRES
     embed_applet
     embed_http_server
     embed_http_client
+    # Public headers include coap_transport.hpp → embed_coap (even if applet off).
+    embed_coap
     log
     app_update
     esp_app_format
@@ -40,7 +42,6 @@ endif()
 
 if(CONFIG_EMBED_APPLET_COAP)
     list(APPEND COGITOR_SRCS "src/coap_transport.cpp")
-    list(APPEND COGITOR_REQUIRES embed_coap)
 endif()
 
 if(CONFIG_COGITOR_IOT_NTP)
