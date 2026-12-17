@@ -144,6 +144,12 @@ static constexpr uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b)
         ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
 }
 
+/// esp_lcd SPI panels want RGB565 big-endian on the wire (Xtensa is LE).
+static inline uint16_t panel565(uint16_t native)
+{
+    return static_cast<uint16_t>((native >> 8) | (native << 8));
+}
+
 // 4x4 Bayer ordered-dither matrix (values 0..15). Used as a dither
 // threshold when quantising 8-bit channels down to 5/6/5 — visually
 // breaks the harsh banding you otherwise see on a 240x240 RGB565 panel
@@ -225,7 +231,13 @@ namespace embed::display
         esp_lcd_panel_handle_t panelHandle = nullptr;
         esp_lcd_panel_dev_config_t panelCfg{};
         panelCfg.reset_gpio_num = kRst;
+#if defined(CONFIG_EMBED_DISPLAY_DRIVER_GC9A01)
+        // GC9A01: RGB makes red hat look blue — use BGR (+ invert + BE swap).
+        panelCfg.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR;
+#else
+        // ST7789 (embed-ai-assistant board): native RGB.
         panelCfg.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB;
+#endif
         panelCfg.bits_per_pixel = 16;
 
 #if defined(CONFIG_EMBED_DISPLAY_DRIVER_GC9A01)
@@ -250,7 +262,10 @@ namespace embed::display
         ESP_ERROR_CHECK(esp_lcd_panel_init(panelHandle));
         ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panelHandle, false));
         ESP_ERROR_CHECK(esp_lcd_panel_mirror(panelHandle, false, false));
-#if defined(CONFIG_EMBED_DISPLAY_INVERT_COLOR)
+#if defined(CONFIG_EMBED_DISPLAY_DRIVER_GC9A01)
+        // Most GC9A01 round modules look like a negative without invert.
+        ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panelHandle, true));
+#elif defined(CONFIG_EMBED_DISPLAY_INVERT_COLOR)
         ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panelHandle, true));
 #else
         ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panelHandle, false));
@@ -262,7 +277,8 @@ namespace embed::display
                 width_ * sizeof(uint16_t), MALLOC_CAP_DMA));
             if (whiteLine)
             {
-                for (int i = 0; i < width_; ++i) whiteLine[i] = 0xFFFF;
+                const uint16_t fill = panel565(0x0000); // black clear
+                for (int i = 0; i < width_; ++i) whiteLine[i] = fill;
                 for (int y = 0; y < height_; ++y)
                 {
                     esp_lcd_panel_draw_bitmap(panelHandle, 0, y, width_, y + 1,
@@ -312,7 +328,8 @@ namespace embed::display
             width_ * sizeof(uint16_t), MALLOC_CAP_DMA));
         if (!line) return;
 
-        for (int i = 0; i < width_; ++i) line[i] = c;
+        const uint16_t px = panel565(c);
+        for (int i = 0; i < width_; ++i) line[i] = px;
 
         for (int y = 0; y < height_; ++y)
         {
@@ -342,13 +359,15 @@ namespace embed::display
             if (idx < 0 || idx >= 96) idx = 0;
 
             // Render glyph into a small buffer
+            const uint16_t on = panel565(colour);
+            const uint16_t off = panel565(0);
             uint16_t buf[8 * 8];
             for (int row = 0; row < 8; ++row)
             {
                 for (int col = 0; col < 8; ++col)
                 {
                     buf[row * 8 + col] =
-                        (kFont8x8[idx][row] >> (7 - col)) & 1 ? colour : 0;
+                        (kFont8x8[idx][row] >> (7 - col)) & 1 ? on : off;
                 }
             }
 
@@ -380,13 +399,17 @@ namespace embed::display
         if (y2 > height_) y2 = height_;
         if (x1 >= x2 || y1 >= y2) return;
 
-        // Draw row-by-row from the source buffer
+        const int cols = x2 - x1;
+        uint16_t* line = static_cast<uint16_t*>(
+            heap_caps_malloc(cols * sizeof(uint16_t), MALLOC_CAP_DMA));
+        if (!line) return;
         for (int row = y1; row < y2; ++row)
         {
-            int srcRow = row - y;
-            const uint16_t* line = rgb565 + srcRow * w + (x1 - x);
+            const uint16_t* src = rgb565 + (row - y) * w + (x1 - x);
+            for (int i = 0; i < cols; ++i) line[i] = panel565(src[i]);
             esp_lcd_panel_draw_bitmap(panel, x1, row, x2, row + 1, line);
         }
+        heap_caps_free(line);
     }
 
     // ── Draw PNG from memory buffer ────────────────────────────────────────
@@ -431,14 +454,15 @@ namespace embed::display
                 uint8_t b = src[col * 4 + 2];
                 uint8_t a = src[col * 4 + 3];
 
-                // Alpha-blend against white background
+                // Alpha-blend against dark panel background
                 if (a < 255)
                 {
-                    r = static_cast<uint8_t>((r * a + 255 * (255 - a)) / 255);
-                    g = static_cast<uint8_t>((g * a + 255 * (255 - a)) / 255);
-                    b = static_cast<uint8_t>((b * a + 255 * (255 - a)) / 255);
+                    constexpr int br = 11, bg = 14, bb = 17;
+                    r = static_cast<uint8_t>((r * a + br * (255 - a)) / 255);
+                    g = static_cast<uint8_t>((g * a + bg * (255 - a)) / 255);
+                    b = static_cast<uint8_t>((b * a + bb * (255 - a)) / 255);
                 }
-                line[col] = rgb565Dithered(r, g, b, col, row);
+                line[col] = panel565(rgb565(r, g, b));
             }
 
             int lx = x;
@@ -550,18 +574,18 @@ namespace embed::display
                 int b = bilerp(2);
                 int a = bilerp(3);
 
-                // Alpha-blend over white background
+                // Alpha-blend over dark panel background
                 if (a < 255)
                 {
-                    r = (r * a + 255 * (255 - a)) / 255;
-                    g = (g * a + 255 * (255 - a)) / 255;
-                    b = (b * a + 255 * (255 - a)) / 255;
+                    constexpr int br = 11, bg = 14, bb = 17;
+                    r = (r * a + br * (255 - a)) / 255;
+                    g = (g * a + bg * (255 - a)) / 255;
+                    b = (b * a + bb * (255 - a)) / 255;
                 }
 
-                line[dx] = rgb565Dithered(static_cast<uint8_t>(r),
-                                          static_cast<uint8_t>(g),
-                                          static_cast<uint8_t>(b),
-                                          dx, dy);
+                line[dx] = panel565(rgb565(static_cast<uint8_t>(r),
+                                           static_cast<uint8_t>(g),
+                                           static_cast<uint8_t>(b)));
             }
 
             int lx = ox;
@@ -604,8 +628,8 @@ namespace embed::display
 
         for (int row = y1; row < y2; ++row)
         {
-            std::memcpy(line, rgb565 + (row - y) * w,
-                        w * sizeof(uint16_t));
+            const uint16_t* src = rgb565 + (row - y) * w;
+            for (int i = 0; i < w; ++i) line[i] = panel565(src[i]);
             esp_lcd_panel_draw_bitmap(panel, x1, row, x2, row + 1,
                                       line + (x1 - x));
         }
