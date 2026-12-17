@@ -18,3 +18,21 @@ menu "Embed Framework — Payload / event bus"
             size is 0, so one RPC cannot exhaust internal DRAM.
 
 endmenu
+
+menu "Embed Framework — Memory"
+
+    config EMBED_PREFER_PSRAM
+        bool "Prefer PSRAM for large buffers and task stacks"
+        default n
+        depends on SPIRAM
+        help
+            When enabled AND the board actually has SPIRAM at runtime,
+            embed::heap helpers (and callers) place large allocations and
+            FreeRTOS task stacks in external RAM first, falling back to
+            internal DRAM on failure.
+
+            Leave off on DRAM-only boards or when debugging stack/DMA
+            issues. Boards with Octal/Quad PSRAM (e.g. bar-face AI) should
+            set this in sdkconfig.defaults.
+
+endmenu

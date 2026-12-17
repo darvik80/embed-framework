@@ -89,6 +89,7 @@ private:
     int height_ = 0;
     uint16_t* softFb_ = nullptr;    ///< native RGB565 mirror (PSRAM if possible)
     GifAnimator gifAnim_;
+    char currentAsset_[48] = {};    ///< last showAsset() name; skip reload if same
 };
 
 } // namespace embed::display

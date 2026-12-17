@@ -1,6 +1,7 @@
 #include "embed_applet/transport_manager.hpp"
 #include "embed_applet/modules.hpp"
 
+#include "embed/heap.hpp"
 #include "embed_core/device_settings.hpp"
 #include "embed_core/nvs_store.hpp"
 
@@ -17,6 +18,7 @@ namespace embed::applet {
 static constexpr char TAG[] = "app.tx";
 static constexpr char kNvsNs[] = "applets";
 static constexpr char kNvsTransport[] = "transport";
+static bool s_appletTxExtStack = false;
 
 void TransportManager::bindCompiled(const char* name)
 {
@@ -66,7 +68,8 @@ OpResult TransportManager::set(std::string_view transport, bool known)
     std::snprintf(pendingName_, sizeof(pendingName_), "%.*s",
                   static_cast<int>(transport.size()), transport.data());
     pending_ = true;
-    xTaskCreate(rebootTask, "applet_tx", 6144, this, 5, nullptr);
+    (void)embed::heap::createPreferPsram(
+        rebootTask, "applet_tx", 6144, this, 5, nullptr, &s_appletTxExtStack);
     return {0, "scheduled", {}};
 }
 
@@ -79,7 +82,7 @@ void TransportManager::rebootTask(void* arg)
     self->pending_ = false;
     // Full reboot: tear down MQTT/CoAP/libcoap completely; bootstrap reads NVS.
     embed::scheduleReboot(200);
-    vTaskDelete(nullptr);
+    embed::heap::deleteSelf(s_appletTxExtStack);
 }
 
 } // namespace embed::applet

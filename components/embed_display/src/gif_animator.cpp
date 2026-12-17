@@ -1,5 +1,6 @@
 #include "display/gif_animator.hpp"
 #include "decoders/gif_decoder.hpp"
+#include "embed/heap.hpp"
 
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
@@ -9,7 +10,7 @@
 
 #include <cstring>
 
-static constexpr char TAG_GIFA[] = "GifAnim";
+static constexpr char TAG_GIFA[] = "gif.anim";
 
 namespace embed::display {
 
@@ -59,19 +60,35 @@ bool GifAnimator::play(void* panel, int x, int y,
     drawY_   = y;
     gif_     = g;
     lineBuf_ = lb;
+
+    // Paint first frame NOW so status switch isn't blank/old until task runs.
+    auto* lcd = static_cast<esp_lcd_panel_handle_t>(panel_);
+    if (gif_next_frame(g) != 0) {
+        const int cw = info.canvas_w;
+        const int ch = info.canvas_h;
+        const uint8_t* canvas = gif_canvas(g);
+        for (int row = 0; row < ch; ++row) {
+            const uint8_t* src = canvas + row * cw * 3;
+            for (int col = 0; col < cw; ++col) {
+                lb[col] = to_rgb565(src[col * 3], src[col * 3 + 1],
+                                    src[col * 3 + 2]);
+            }
+            const int ly = y + row;
+            esp_lcd_panel_draw_bitmap(lcd, x, ly, x + cw, ly + 1, lb);
+        }
+    }
+
     running_ = true;
 
-    // Create animation task. Stack size: the LZW decoder state is
-    // held in the GifHandle on the heap (see gif_decoder.cpp), so the
-    // per-frame stack budget is just function-call overhead plus a
-    // small margin. 8 KB is a healthy safety net for the decoder
-    // helpers, FreeRTOS internals, and the SPI panel draw path.
-    BaseType_t ret = xTaskCreatePinnedToCore(
-        animTaskEntry, "gif_anim", 8192, this, 5, &taskHandle_, 1);
+    // 8 KB stack — prefer PSRAM (internal DRAM near empty on face boards).
+    BaseType_t ret = embed::heap::createPinnedPreferPsram(
+        animTaskEntry, "gif_anim", 8192, this, 5, &taskHandle_, 1,
+        &taskExtStack_);
 
     if (ret != pdPASS) {
         ESP_LOGE(TAG_GIFA, "task create failed");
         running_ = false;
+        taskExtStack_ = false;
         gif_close(g);
         heap_caps_free(lb);
         gif_ = nullptr;
@@ -79,28 +96,32 @@ bool GifAnimator::play(void* panel, int x, int y,
         return false;
     }
 
-    ESP_LOGI(TAG_GIFA, "GIF playback started: %ux%u at (%d,%d)",
-             info.canvas_w, info.canvas_h, x, y);
+    ESP_LOGI(TAG_GIFA, "GIF playback started: %ux%u at (%d,%d) stack=%s",
+             info.canvas_w, info.canvas_h, x, y,
+             taskExtStack_ ? "PSRAM" : "DRAM");
     return true;
 }
 
 // ── stop() ─────────────────────────────────────────────────────────────
 
 void GifAnimator::stop() {
-    if (!running_) return;
+    if (!running_ && !taskHandle_ && !gif_) return;
 
     running_ = false;
 
-    // Wait for task to finish (it checks running_ each iteration)
     if (taskHandle_) {
-        // Give the task time to notice running_ == false and exit
-        vTaskDelay(pdMS_TO_TICKS(200));
-        // Delete if still alive
-        eTaskState state = eTaskGetState(taskHandle_);
-        if (state != eDeleted) {
-            vTaskDelete(taskHandle_);
+        // Wait for anim task to exit cleanly (clears taskHandle_ itself).
+        for (int i = 0; i < 30 && taskHandle_; ++i) {
+            vTaskDelay(pdMS_TO_TICKS(10));
         }
-        taskHandle_ = nullptr;
+        if (taskHandle_) {
+            eTaskState state = eTaskGetState(taskHandle_);
+            if (state != eDeleted) {
+                embed::heap::deleteTask(taskHandle_, taskExtStack_);
+            }
+            taskHandle_ = nullptr;
+            taskExtStack_ = false;
+        }
     }
 
     if (gif_) {
@@ -119,9 +140,11 @@ void GifAnimator::stop() {
 
 void GifAnimator::animTaskEntry(void* arg) {
     auto* self = static_cast<GifAnimator*>(arg);
+    const bool ext = self->taskExtStack_;
     self->animTask();
     self->taskHandle_ = nullptr;
-    vTaskDelete(nullptr);
+    self->taskExtStack_ = false;
+    embed::heap::deleteSelf(ext);
 }
 
 // ── Animation loop ─────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "embed/message.hpp"
+#include "embed/heap.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -79,14 +80,7 @@ struct bytes {
         if (n == 0) {
             return out;
         }
-#if EMBED_BYTES_HEAP_CAPS
-        void* p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!p) {
-            p = heap_caps_malloc(n, MALLOC_CAP_8BIT);
-        }
-#else
-        void* p = std::malloc(n);
-#endif
+        void* p = embed::heap::mallocPreferPsram(n);
         if (!p) {
             return out;
         }

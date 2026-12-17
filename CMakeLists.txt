@@ -27,5 +27,11 @@ endif()
 # The BW16 bridge runs as SPI master; netbridge_esp32 must use the same PHY.
 set(NETLINK_TRANSPORT "spi" CACHE STRING "netlink physical link: uart or spi")
 
+# Prefer monorepo tools/sdkconfig.logging.defaults; else inline keys in sdkconfig.defaults.
+set(_LOG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/../tools/sdkconfig.logging.defaults")
+if(EXISTS "${_LOG_DEFAULTS}")
+    set(SDKCONFIG_DEFAULTS "${_LOG_DEFAULTS}" "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults")
+endif()
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(embed-framework)

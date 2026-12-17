@@ -1,6 +1,7 @@
 #include "embed_core/wifi_bridge_service.hpp"
 #include "embed_core/device_settings.hpp"
 #include "embed_core/nvs_store.hpp"
+#include "embed/heap.hpp"
 
 #include "netbridge.h"
 #include "esp_event.h"
@@ -45,6 +46,7 @@ struct WifiBridgeService::Impl {
     WifiBridgeService* owner = nullptr;
     std::unique_ptr<net::NetLinkTask> link;
     TaskHandle_t worker = nullptr;
+    bool workerExtStack = false;
     esp_event_handler_instance_t ipHandler = nullptr;
     volatile bool running = false;
     bool gotIp = false;
@@ -125,9 +127,11 @@ void WifiBridgeService::start()
     ESP_LOGI(TAG, "netbridge %s link started", net::NetLink::transport_name());
 
     impl_->running = true;
-    if (xTaskCreate(&Impl::workerEntry, "wifi_bridge", 4096, impl_.get(), 5,
-                    &impl_->worker) != pdPASS) {
+    if (embed::heap::createPreferPsram(
+            &Impl::workerEntry, "wifi_bridge", 4096, impl_.get(), 5,
+            &impl_->worker, &impl_->workerExtStack) != pdPASS) {
         ESP_LOGE(TAG, "bridge worker create failed");
+        impl_->workerExtStack = false;
         impl_->running = false;
         impl_->link->stop();
         impl_->link.reset();
@@ -255,8 +259,10 @@ void WifiBridgeService::Impl::workerLoop()
         vTaskDelay(pdMS_TO_TICKS(500));
     }
 
+    const bool ext = workerExtStack;
     worker = nullptr;
-    vTaskDelete(nullptr);
+    workerExtStack = false;
+    embed::heap::deleteSelf(ext);
 }
 
 bool WifiBridgeService::Impl::netifHasIp() const

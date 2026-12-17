@@ -2,6 +2,7 @@
 #include "embed_lua/lua_bindings.hpp"
 #include "embed_lua/lua_source.hpp"
 
+#include "embed/heap.hpp"
 #include "embed_core/nvs_store.hpp"
 
 #include "cJSON.h"
@@ -54,7 +55,9 @@ struct AllocCtx {
 void* luaAlloc(void* ud, void* ptr, size_t osize, size_t nsize)
 {
     auto* ctx = static_cast<AllocCtx*>(ud);
-    constexpr uint32_t kCaps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    const uint32_t kCaps = embed::heap::preferPsram()
+                               ? (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+                               : MALLOC_CAP_8BIT;
     if (nsize == 0) {
         if (ptr) {
             ctx->used -= osize;
@@ -68,13 +71,12 @@ void* luaAlloc(void* ud, void* ptr, size_t osize, size_t nsize)
     void* nptr = nullptr;
     if (!ptr) {
         nptr = heap_caps_malloc(nsize, kCaps);
-        // Fall back to internal DRAM if PSRAM missing / exhausted.
-        if (!nptr) {
+        if (!nptr && embed::heap::preferPsram()) {
             nptr = heap_caps_malloc(nsize, MALLOC_CAP_8BIT);
         }
     } else {
         nptr = heap_caps_realloc(ptr, nsize, kCaps);
-        if (!nptr) {
+        if (!nptr && embed::heap::preferPsram()) {
             nptr = heap_caps_realloc(ptr, nsize, MALLOC_CAP_8BIT);
         }
     }
@@ -155,62 +157,64 @@ void LuaService::taskEntry(void* arg)
 
 void LuaService::runTask()
 {
-    char* buf = static_cast<char*>(std::malloc(embed::lua::kSourceGetMaxBytes + 1));
+    const bool ext = taskExtStack_;
+    auto die = [this, ext]() {
+        task_ = nullptr;
+        taskExtStack_ = false;
+        embed::heap::deleteSelf(ext);
+    };
+
+    char* buf = static_cast<char*>(
+        embed::heap::mallocPreferPsram(embed::lua::kSourceGetMaxBytes + 1));
     size_t sz = 0;
     if (!buf) {
         std::snprintf(fail_, sizeof(fail_), "script buffer OOM");
         state_ = applet::State::Failed;
-        task_ = nullptr;
-        vTaskDelete(nullptr);
+        die();
         return;
     }
     const esp_err_t gr = embed::lua::sourceGet(buf, embed::lua::kSourceGetMaxBytes + 1, &sz, nullptr);
     if (gr == ESP_ERR_INVALID_SIZE) {
-        std::free(buf);
+        embed::heap::free(buf);
         std::snprintf(fail_, sizeof(fail_), "script too large for load");
         state_ = applet::State::Failed;
-        task_ = nullptr;
-        vTaskDelete(nullptr);
+        die();
         return;
     }
     if (gr != ESP_OK) {
-        std::free(buf);
+        embed::heap::free(buf);
         std::snprintf(fail_, sizeof(fail_), "source get failed");
         state_ = applet::State::Failed;
-        task_ = nullptr;
-        vTaskDelete(nullptr);
+        die();
         return;
     }
 
     if (sz == 0) {
         ESP_LOGW(TAG, "empty script — idle");
-        std::free(buf);
+        embed::heap::free(buf);
         while (state_ == applet::State::Running) {
             vTaskDelay(pdMS_TO_TICKS(500));
         }
-        task_ = nullptr;
-        vTaskDelete(nullptr);
+        die();
         return;
     }
 
     if (luaL_loadbuffer(L_, buf, sz, "main.lua") != LUA_OK) {
         std::snprintf(fail_, sizeof(fail_), "%s", lua_tostring(L_, -1));
         ESP_LOGE(TAG, "load: %s", fail_);
-        std::free(buf);
+        embed::heap::free(buf);
         state_ = applet::State::Failed;
-        task_ = nullptr;
-        vTaskDelete(nullptr);
+        die();
         return;
     }
-    std::free(buf);
+    embed::heap::free(buf);
 
     if (lua_pcall(L_, 0, 0, 0) != LUA_OK) {
         std::snprintf(fail_, sizeof(fail_), "%s", lua_tostring(L_, -1));
         ESP_LOGE(TAG, "run: %s", fail_);
         lua_pop(L_, 1);
         state_ = applet::State::Failed;
-        task_ = nullptr;
-        vTaskDelete(nullptr);
+        die();
         return;
     }
 
@@ -218,8 +222,7 @@ void LuaService::runTask()
     while (state_ == applet::State::Running) {
         (void)embed::lua::pollEvent(L_, pdMS_TO_TICKS(200));
     }
-    task_ = nullptr;
-    vTaskDelete(nullptr);
+    die();
 }
 
 void LuaService::loadConfig()
@@ -278,9 +281,11 @@ esp_err_t LuaService::enable()
         return ESP_FAIL;
     }
     state_ = applet::State::Running;
-    const BaseType_t ok =
-        xTaskCreatePinnedToCore(&LuaService::taskEntry, "lua_applet", 8192, this, 5, &task_, 0);
+    const BaseType_t ok = embed::heap::createPinnedPreferPsram(
+        &LuaService::taskEntry, "lua_applet", 8192, this, 5, &task_, 0,
+        &taskExtStack_);
     if (ok != pdPASS) {
+        taskExtStack_ = false;
         closeVm();
         state_ = applet::State::Failed;
         std::snprintf(fail_, sizeof(fail_), "task create failed");

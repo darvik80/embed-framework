@@ -1,4 +1,5 @@
 #include "embed_coap/coap_client.hpp"
+#include "embed/heap.hpp"
 
 #include "coap3/coap.h"
 
@@ -328,11 +329,13 @@ bool Client::start()
 
     stop_ = false;
     running_ = true;
-    if (xTaskCreate(&Client::taskEntry, "embed_coap", kTaskStackBytes, this,
-                    kTaskPriority, &task_) != pdPASS) {
+    if (embed::heap::createPreferPsram(
+            &Client::taskEntry, "embed_coap", kTaskStackBytes, this,
+            kTaskPriority, &task_, &taskExtStack_) != pdPASS) {
         ESP_LOGE(TAG, "failed to create client task");
         running_ = false;
         task_ = nullptr;
+        taskExtStack_ = false;
         return false;
     }
     return true;
@@ -399,9 +402,12 @@ void Client::flushQueue(QueueHandle_t q)
 void Client::taskEntry(void* arg)
 {
     auto* self = static_cast<Client*>(arg);
+    const bool ext = self->taskExtStack_;
     self->run();
     self->running_ = false;
-    vTaskDelete(nullptr);
+    self->task_ = nullptr;
+    self->taskExtStack_ = false;
+    embed::heap::deleteSelf(ext);
 }
 
 void Client::run()

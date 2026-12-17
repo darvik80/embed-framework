@@ -1,4 +1,5 @@
 #include "embed_extra/camera_service.hpp"
+#include "embed/heap.hpp"
 #include "esp_camera.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -116,8 +117,14 @@ void CameraService::start() {
     ESP_LOGI(TAG, "up");
 
     running_ = true;
-    xTaskCreate(captureTaskFunc, "cam_capture",
-                4096, this, 5, &captureTask_);
+    if (embed::heap::createPreferPsram(
+            captureTaskFunc, "cam_capture", 4096, this, 5, &captureTask_,
+            &captureExtStack_) != pdPASS) {
+        captureTask_ = nullptr;
+        captureExtStack_ = false;
+        running_ = false;
+        ESP_LOGE(TAG, "capture task create failed");
+    }
 }
 
 void CameraService::stop() {
@@ -133,9 +140,10 @@ void CameraService::stop() {
         const eTaskState st = eTaskGetState(captureTask_);
         if (st != eDeleted && st != eInvalid) {
             ESP_LOGW(TAG, "capture join timeout — force delete");
-            vTaskDelete(captureTask_);
+            embed::heap::deleteTask(captureTask_, captureExtStack_);
         }
         captureTask_ = nullptr;
+        captureExtStack_ = false;
     }
     esp_camera_deinit();
     ESP_LOGD(TAG, "stop");
@@ -153,9 +161,9 @@ void CameraService::captureTaskFunc(void* arg) {
 
         // Copy out of driver FB so a dropped Signal cannot leak camera buffers.
         auto* copy = static_cast<uint8_t*>(
-            heap_caps_malloc(fb->len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            embed::heap::mallocPreferPsram(fb->len));
         if (!copy) {
-            ESP_LOGW(TAG, "SPIRAM copy OOM len=%u", static_cast<unsigned>(fb->len));
+            ESP_LOGW(TAG, "frame copy OOM len=%u", static_cast<unsigned>(fb->len));
             esp_camera_fb_return(fb);
             vTaskDelay(pdMS_TO_TICKS(CONFIG_EMBED_CAMERA_CAPTURE_INTERVAL_MS));
             continue;
@@ -167,13 +175,16 @@ void CameraService::captureTaskFunc(void* arg) {
         CameraFrame msg{copy, len, self->seq_++, nullptr};
         ESP_LOGD(TAG, "frame seq=%lu len=%zu", (unsigned long)msg.seq, msg.len);
         if (!self->onFrame.emit(msg)) {
-            heap_caps_free(copy);
+            embed::heap::free(copy);
         }
 
         vTaskDelay(pdMS_TO_TICKS(CONFIG_EMBED_CAMERA_CAPTURE_INTERVAL_MS));
     }
 
-    vTaskDelete(nullptr);
+    const bool ext = self->captureExtStack_;
+    self->captureTask_ = nullptr;
+    self->captureExtStack_ = false;
+    embed::heap::deleteSelf(ext);
 }
 
 } // namespace embed

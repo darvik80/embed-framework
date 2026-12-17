@@ -61,6 +61,7 @@ public:
 
 private:
     TaskHandle_t  captureTask_ = nullptr;
+    bool          captureExtStack_ = false;
     uint32_t      seq_         = 0;
     volatile bool running_     = false;
 

@@ -7,6 +7,7 @@
 #include "embed/types.hpp"
 #include "embed/string.hpp"
 #include "embed/bytes.hpp"
+#include "embed/heap.hpp"
 #include "embed/message.hpp"
 #include "embed/service.hpp"
 #include "embed/registry.hpp"

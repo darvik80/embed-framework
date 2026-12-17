@@ -4,12 +4,13 @@
 #include "gif_decoder.hpp"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
+#include "embed/heap.hpp"
 
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
 
-static constexpr char TAG_GIF[] = "GIFdec";
+static constexpr char TAG_GIF[] = "gif";
 
 // ── LZW constants ──────────────────────────────────────────────────────
 
@@ -273,9 +274,10 @@ static size_t collect_sub_blocks(GifHandle* g, uint8_t* dst, size_t dst_cap)
 static void deinterlace(uint8_t* pixels, int w, int h) {
     // GIF interlace: pass 1: rows 0,8,16..  pass 2: 4,12,20..
     // pass 3: 2,6,10..  pass 4: 1,3,5..
-    uint8_t* tmp = static_cast<uint8_t*>(malloc(w * h));
+    uint8_t* tmp = static_cast<uint8_t*>(
+        embed::heap::mallocPreferPsram(static_cast<size_t>(w) * h));
     if (!tmp) return;
-    std::memcpy(tmp, pixels, w * h);
+    std::memcpy(tmp, pixels, static_cast<size_t>(w) * h);
 
     static const int starts[] = {0, 4, 2, 1};
     static const int steps[]  = {8, 8, 4, 2};
@@ -287,7 +289,7 @@ static void deinterlace(uint8_t* pixels, int w, int h) {
             src_row++;
         }
     }
-    free(tmp);
+    embed::heap::free(tmp);
 }
 
 // ── Open ───────────────────────────────────────────────────────────────
@@ -335,16 +337,16 @@ GifHandle* gif_open(const uint8_t* data, size_t size)
         g_read(g, g->gct, g->info.gct_entries * 3);
     }
 
-    // Allocate canvas (PSRAM)
+    // Canvas: PSRAM only when CONFIG_EMBED_PREFER_PSRAM + SPIRAM present.
     size_t canvas_bytes = size_t(g->info.canvas_w) * g->info.canvas_h * 3;
     g->canvas = static_cast<uint8_t*>(
-        heap_caps_malloc(canvas_bytes, MALLOC_CAP_SPIRAM));
+        embed::heap::mallocPreferPsram(canvas_bytes));
     g->canvas_prev = static_cast<uint8_t*>(
-        heap_caps_malloc(canvas_bytes, MALLOC_CAP_SPIRAM));
+        embed::heap::mallocPreferPsram(canvas_bytes));
     if (!g->canvas || !g->canvas_prev) {
         ESP_LOGE(TAG_GIF, "canvas alloc failed (%u bytes)", (unsigned)canvas_bytes);
-        heap_caps_free(g->canvas);
-        heap_caps_free(g->canvas_prev);
+        embed::heap::free(g->canvas);
+        embed::heap::free(g->canvas_prev);
         delete g;
         return nullptr;
     }
@@ -364,23 +366,23 @@ GifHandle* gif_open(const uint8_t* data, size_t size)
 
     // LZW output buffer (max sub-image = canvas size)
     g->lzw_out = static_cast<uint8_t*>(
-        heap_caps_malloc(canvas_bytes, MALLOC_CAP_SPIRAM));
+        embed::heap::mallocPreferPsram(canvas_bytes));
     if (!g->lzw_out) {
         ESP_LOGE(TAG_GIF, "LZW buffer alloc failed");
-        heap_caps_free(g->canvas);
-        heap_caps_free(g->canvas_prev);
+        embed::heap::free(g->canvas);
+        embed::heap::free(g->canvas_prev);
         delete g;
         return nullptr;
     }
 
     // LZW decoder state — see comment on GifHandle::lzw_state.
-    g->lzw_state = heap_caps_malloc(sizeof(LzwState), MALLOC_CAP_SPIRAM);
+    g->lzw_state = embed::heap::mallocPreferPsram(sizeof(LzwState));
     if (!g->lzw_state) {
         ESP_LOGE(TAG_GIF, "LZW state alloc failed (%u bytes)",
                  (unsigned)sizeof(LzwState));
-        heap_caps_free(g->lzw_out);
-        heap_caps_free(g->canvas);
-        heap_caps_free(g->canvas_prev);
+        embed::heap::free(g->lzw_out);
+        embed::heap::free(g->canvas);
+        embed::heap::free(g->canvas_prev);
         delete g;
         return nullptr;
     }
@@ -399,10 +401,10 @@ GifHandle* gif_open(const uint8_t* data, size_t size)
 
 void gif_close(GifHandle* g) {
     if (!g) return;
-    heap_caps_free(g->lzw_state);
-    heap_caps_free(g->canvas);
-    heap_caps_free(g->canvas_prev);
-    heap_caps_free(g->lzw_out);
+    embed::heap::free(g->lzw_state);
+    embed::heap::free(g->canvas);
+    embed::heap::free(g->canvas_prev);
+    embed::heap::free(g->lzw_out);
     delete g;
 }
 
@@ -450,7 +452,8 @@ int gif_next_frame(GifHandle* g)
 
             // Collect all sub-blocks into a contiguous buffer
             size_t sub_cap = size_t(g->frame.w) * g->frame.h * 2 + 256;
-            uint8_t* sub_buf = static_cast<uint8_t*>(malloc(sub_cap));
+            uint8_t* sub_buf = static_cast<uint8_t*>(
+                embed::heap::mallocPreferPsram(sub_cap));
             if (!sub_buf) {
                 ESP_LOGE(TAG_GIF, "sub-block alloc failed");
                 return 0;
@@ -462,7 +465,7 @@ int gif_next_frame(GifHandle* g)
             auto* lzw = static_cast<LzwState*>(g->lzw_state);
             lzw_init(lzw, sub_buf, sub_len, min_code);
             int decoded = lzw_decode(lzw, g->lzw_out, pixels);
-            free(sub_buf);
+            embed::heap::free(sub_buf);
 
             if (decoded < pixels) {
                 ESP_LOGW(TAG_GIF, "LZW short: decoded %d of %d pixels",

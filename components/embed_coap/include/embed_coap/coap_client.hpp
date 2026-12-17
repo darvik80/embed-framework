@@ -115,6 +115,7 @@ private:
     QueueHandle_t queue_ = nullptr;       ///< telemetry / heartbeat / attrs
     QueueHandle_t urgentQueue_ = nullptr; ///< RPC responses (drained first)
     TaskHandle_t task_ = nullptr;
+    bool taskExtStack_ = false;
     volatile bool stop_ = false;
     volatile bool running_ = false;       ///< true while the client task is alive
     volatile bool connected_ = false;

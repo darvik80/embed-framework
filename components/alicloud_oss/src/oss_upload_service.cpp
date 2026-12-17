@@ -1,5 +1,6 @@
 #include "alicloud_oss/oss_upload_service.hpp"
 #include "alicloud_oss/oss_service.hpp"
+#include "embed/heap.hpp"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "sdkconfig.h"
@@ -72,13 +73,12 @@ void OssUploadService::onFrameReceived(const CameraFrame& msg, void* ctx)
         return;
     }
 
-    // Copy payload into SPIRAM for the upload task, then release the camera FB
-    // (or heap buffer) owned by the Signal message.
+    // Copy payload for upload task, then release camera FB / heap owned by Signal.
     auto* copy = static_cast<uint8_t*>(
-        heap_caps_malloc(msg.len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        embed::heap::mallocPreferPsram(msg.len));
     if (!copy) {
         releaseCameraFrame(msg);
-        ESP_LOGW(TAG, "SPIRAM alloc failed for frame copy — dropping");
+        ESP_LOGW(TAG, "alloc failed for frame copy — dropping");
         return;
     }
     memcpy(copy, msg.data, msg.len);
@@ -86,7 +86,7 @@ void OssUploadService::onFrameReceived(const CameraFrame& msg, void* ctx)
 
     CameraFrame queued{copy, msg.len, msg.seq, nullptr};
     if (xQueueSend(self->queue_, &queued, 0) != pdTRUE) {
-        heap_caps_free(copy);
+        embed::heap::free(copy);
         ESP_LOGD(TAG, "q full drop seq=%lu", (unsigned long)msg.seq);
     } else {
         ESP_LOGD(TAG, "q seq=%lu", (unsigned long)msg.seq);

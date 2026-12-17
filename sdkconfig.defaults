@@ -123,10 +123,10 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 # CoAP Observe notifications are dispatched on the default event loop (sys_evt); its 3 KB default overflowed under the Cogitor handlers.
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=8192
 
-# Logging — keep in sync with tools/sdkconfig.logging.defaults
+# Logging — keep in sync with tools/sdkconfig.logging.defaults (standalone fallback).
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 CONFIG_LOG_MAXIMUM_LEVEL_INFO=y
-# CONFIG_LOG_COLORS is not set
+CONFIG_LOG_COLORS=y
 CONFIG_LOG_TIMESTAMP_SOURCE_RTOS=y
 # CONFIG_EMBED_MONITOR_LOG is not set
 

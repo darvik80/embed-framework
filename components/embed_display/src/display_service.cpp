@@ -1,4 +1,5 @@
 #include "display/display_service.hpp"
+#include "embed/heap.hpp"
 
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
@@ -22,7 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 
-static constexpr char TAG[] = "Display";
+static constexpr char TAG[] = "disp";
 
 // ── Pin mapping (from Kconfig) ─────────────────────────────────────────
 
@@ -325,11 +326,7 @@ namespace embed::display
             static_cast<size_t>(width_) * static_cast<size_t>(height_) *
             sizeof(uint16_t);
         softFb_ = static_cast<uint16_t*>(
-            heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-        if (!softFb_) {
-            softFb_ = static_cast<uint16_t*>(
-                heap_caps_malloc(bytes, MALLOC_CAP_8BIT));
-        }
+            embed::heap::mallocPreferPsram(bytes));
         if (softFb_) {
             for (size_t i = 0; i < bytes / sizeof(uint16_t); ++i) {
                 softFb_[i] = 0;
@@ -620,7 +617,7 @@ namespace embed::display
         uint16_t* line = static_cast<uint16_t*>(
             heap_caps_malloc(dw * sizeof(uint16_t), MALLOC_CAP_DMA));
         uint16_t* nativeLine = static_cast<uint16_t*>(
-            heap_caps_malloc(dw * sizeof(uint16_t), MALLOC_CAP_8BIT));
+            embed::heap::mallocPreferPsram(dw * sizeof(uint16_t)));
         if (!line || !nativeLine)
         {
             heap_caps_free(line);
@@ -751,6 +748,7 @@ namespace embed::display
     void DisplayService::stopGif()
     {
         gifAnim_.stop();
+        currentAsset_[0] = '\0';
     }
 
     // ── Asset lookup (single public rendering entry point) ─────────────────
@@ -758,6 +756,11 @@ namespace embed::display
     bool DisplayService::showAsset(const char* name)
     {
         if (!name) return false;
+        // Same face already up — skip stop/reload (no flash / restart jump).
+        if (currentAsset_[0] != '\0' && std::strcmp(currentAsset_, name) == 0) {
+            return true;
+        }
+
         // Stop any running animation so a follow-up static blit isn't
         // immediately overwritten by the next decoded GIF frame.
         gifAnim_.stop();
@@ -771,17 +774,24 @@ namespace embed::display
         if (const ImageAsset* img = findImage(buf))
         {
             fillColour(rgb565(255, 255, 255));
-            drawPngScaled(0, 0, width_, height_, img->data, img->size);
-            return true;
+            const bool ok = drawPngScaled(0, 0, width_, height_,
+                                          img->data, img->size);
+            if (ok) {
+                std::snprintf(currentAsset_, sizeof(currentAsset_), "%s", name);
+            }
+            return ok;
         }
 
-        // Then "<name>.gif" (animated) as a last-resort fallback.
+        // GIF: keep previous pixels until first frame paints — no white flash.
         snprintf(buf, sizeof(buf), "%s.gif", name);
         if (const ImageAsset* gif = findImage(buf))
         {
-            fillColour(rgb565(255, 255, 255));
-            playGif(0, 0, gif->data, gif->size);
-            return true;
+            if (playGif(0, 0, gif->data, gif->size)) {
+                std::snprintf(currentAsset_, sizeof(currentAsset_), "%s", name);
+                return true;
+            }
+            currentAsset_[0] = '\0';
+            return false;
         }
 
         ESP_LOGW(TAG, "no asset for '%s' (looked for %s.png and %s.gif)",
@@ -809,6 +819,7 @@ namespace embed::display
         if (panelHandle_)
         {
             gifAnim_.stop();
+            currentAsset_[0] = '\0';
 
             auto* panel = static_cast<esp_lcd_panel_handle_t>(panelHandle_);
 

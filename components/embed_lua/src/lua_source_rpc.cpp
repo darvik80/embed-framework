@@ -4,6 +4,7 @@
 #include "cogitor_iot/rpc_params.hpp"
 #include "embed_applet/console_service.hpp"
 #include "embed_applet/runtime.hpp"
+#include "embed/heap.hpp"
 #include "embed/registry.hpp"
 
 #include "cJSON.h"
@@ -165,7 +166,8 @@ bool handleSourceRpc(cogitor::iot::IotService& iot,
     }
 
     if (action == "source-get") {
-        char* buf = static_cast<char*>(std::malloc(kSourceGetMaxBytes + 1));
+        char* buf = static_cast<char*>(
+            embed::heap::mallocPreferPsram(kSourceGetMaxBytes + 1));
         if (!buf) {
             iot.respondRpc(requestId, 500, "oom", {});
             return true;
@@ -174,12 +176,12 @@ bool handleSourceRpc(cogitor::iot::IotService& iot,
         uint32_t crc = 0;
         const esp_err_t err = sourceGet(buf, kSourceGetMaxBytes + 1, &sz, &crc);
         if (err == ESP_ERR_INVALID_SIZE) {
-            std::free(buf);
+            embed::heap::free(buf);
             iot.respondRpc(requestId, 413, "too large", {});
             return true;
         }
         if (err != ESP_OK) {
-            std::free(buf);
+            embed::heap::free(buf);
             iot.respondRpc(requestId, 500, "read failed", {});
             return true;
         }
@@ -191,7 +193,7 @@ bool handleSourceRpc(cogitor::iot::IotService& iot,
         cJSON_AddStringToObject(data, "crc32", hex);
         char* printed = cJSON_PrintUnformatted(data);
         cJSON_Delete(data);
-        std::free(buf);
+        embed::heap::free(buf);
         iot.respondRpc(requestId, 0, "ok", printed ? printed : "{}");
         free(printed);
         return true;

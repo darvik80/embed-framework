@@ -41,6 +41,7 @@ private:
     int         drawX_       = 0;
     int         drawY_       = 0;
     TaskHandle_t taskHandle_ = nullptr;
+    bool        taskExtStack_ = false;  ///< stack in PSRAM (WithCaps)
     GifHandle*  gif_         = nullptr;
     uint16_t*   lineBuf_     = nullptr;   ///< DMA-capable RGB565 line buffer
     volatile bool running_   = false;

@@ -1,4 +1,5 @@
 #include "embed_extra/led_strip_service.hpp"
+#include "embed/heap.hpp"
 #include "embed/registry.hpp"
 #include "cogitor_iot/cogitor_iot_service.hpp"
 #include "cogitor_iot/rpc_params.hpp"
@@ -45,7 +46,7 @@ void LedStripService::start() {
     if (hw_) {
         return;
     }
-    auto* hw = static_cast<Hw*>(calloc(1, sizeof(Hw)));
+    auto* hw = static_cast<Hw*>(embed::heap::callocPreferPsram(1, sizeof(Hw)));
     if (!hw) {
         ESP_LOGE(TAG, "Hw alloc failed");
         return;
@@ -54,15 +55,16 @@ void LedStripService::start() {
     if (hw->cap < 1) {
         hw->cap = 1;
     }
-    hw->strips = static_cast<Strip*>(calloc(hw->cap, sizeof(Strip)));
+    hw->strips = static_cast<Strip*>(
+        embed::heap::callocPreferPsram(hw->cap, sizeof(Strip)));
     hw->lock = xSemaphoreCreateMutex();
     if (!hw->strips || !hw->lock) {
         ESP_LOGE(TAG, "strip table alloc failed");
         if (hw->lock) {
             vSemaphoreDelete(hw->lock);
         }
-        free(hw->strips);
-        free(hw);
+        embed::heap::free(hw->strips);
+        embed::heap::free(hw);
         return;
     }
     for (uint8_t i = 0; i < hw->cap; ++i) {
@@ -81,9 +83,9 @@ void LedStripService::stop() {
         vSemaphoreDelete(hw_->lock);
         hw_->lock = nullptr;
     }
-    free(hw_->strips);
+    embed::heap::free(hw_->strips);
     hw_->strips = nullptr;
-    free(hw_);
+    embed::heap::free(hw_);
     hw_ = nullptr;
     ESP_LOGD(TAG, "stop");
 }
@@ -123,7 +125,7 @@ void LedStripService::destroyStrip(Strip& s) {
         led_strip_del(s.handle);
         s.handle = nullptr;
     }
-    free(s.pixels);
+    embed::heap::free(s.pixels);
     s.pixels = nullptr;
     s.count = 0;
     s.brightness = 0;
@@ -152,7 +154,8 @@ bool LedStripService::attach(int gpio, uint16_t count, uint8_t brightness) {
         return false;
     }
 
-    slot->pixels = static_cast<uint8_t*>(calloc(static_cast<size_t>(count) * 3, 1));
+    slot->pixels = static_cast<uint8_t*>(
+        embed::heap::callocPreferPsram(static_cast<size_t>(count) * 3, 1));
     if (!slot->pixels) {
         xSemaphoreGive(hw_->lock);
         ESP_LOGE(TAG, "pixel alloc failed gpio=%d count=%u", gpio, count);
@@ -174,7 +177,7 @@ bool LedStripService::attach(int gpio, uint16_t count, uint8_t brightness) {
 
     esp_err_t err = led_strip_new_rmt_device(&strip_config, &rmt_config, &slot->handle);
     if (err != ESP_OK) {
-        free(slot->pixels);
+        embed::heap::free(slot->pixels);
         slot->pixels = nullptr;
         xSemaphoreGive(hw_->lock);
         ESP_LOGE(TAG, "RMT init failed gpio=%d: %s", gpio, esp_err_to_name(err));

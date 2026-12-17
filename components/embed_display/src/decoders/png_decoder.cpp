@@ -4,6 +4,7 @@
 
 #include "png_decoder.hpp"
 #include "tiny_inflate.hpp"
+#include "embed/heap.hpp"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 
@@ -11,7 +12,7 @@
 #include <cstring>
 #include <algorithm>
 
-static constexpr char TAG_PNG[] = "PNGdec";
+static constexpr char TAG_PNG[] = "png";
 
 // ── PNG signature ──────────────────────────────────────────────────────
 
@@ -252,13 +253,9 @@ int png_decode_rgba(const uint8_t* data, size_t size,
              info.width, info.height, info.color_type,
              idat_count, idat_total);
 
-    // 3. Concatenate IDAT data
-    // Prefer SPIRAM: a photo-sized PNG can easily exceed free internal RAM.
+    // 3. Concatenate IDAT data (PSRAM only if CONFIG_EMBED_PREFER_PSRAM).
     uint8_t* idat_buf = static_cast<uint8_t*>(
-        heap_caps_malloc(idat_total, MALLOC_CAP_SPIRAM));
-    if (!idat_buf) {
-        idat_buf = static_cast<uint8_t*>(malloc(idat_total));
-    }
+        embed::heap::mallocPreferPsram(idat_total));
     if (!idat_buf) {
         ESP_LOGE(TAG_PNG, "IDAT alloc failed (%u bytes)", idat_total);
         return -7;
@@ -277,7 +274,7 @@ int png_decode_rgba(const uint8_t* data, size_t size,
     int bpp = (info.color_type <= 6) ? kBpp[info.color_type] : 0;
     if (bpp == 0) {
         ESP_LOGE(TAG_PNG, "unsupported color type %d", info.color_type);
-        free(idat_buf);
+        embed::heap::free(idat_buf);
         return -8;
     }
 
@@ -286,26 +283,26 @@ int png_decode_rgba(const uint8_t* data, size_t size,
     // Safety: cap at 32 MB
     if (raw_size > 32u * 1024u * 1024u) {
         ESP_LOGE(TAG_PNG, "raw data too large: %u", (unsigned)raw_size);
-        free(idat_buf);
+        embed::heap::free(idat_buf);
         return -9;
     }
 
     uint8_t* raw = static_cast<uint8_t*>(
-        heap_caps_malloc(raw_size, MALLOC_CAP_SPIRAM));
+        embed::heap::mallocPreferPsram(raw_size));
     if (!raw) {
         ESP_LOGE(TAG_PNG, "raw buffer alloc failed (%u bytes)",
                  (unsigned)raw_size);
-        free(idat_buf);
+        embed::heap::free(idat_buf);
         return -10;
     }
 
     size_t decompressed = raw_size;
     int zret = inflate_zlib(idat_buf, idat_total, raw, &decompressed);
-    free(idat_buf);
+    embed::heap::free(idat_buf);
 
     if (zret != 0) {
         ESP_LOGE(TAG_PNG, "inflate failed: %d", zret);
-        heap_caps_free(raw);
+        embed::heap::free(raw);
         return -11;
     }
 
@@ -314,23 +311,19 @@ int png_decode_rgba(const uint8_t* data, size_t size,
     for (uint32_t y = 0; y < info.height; ++y) {
         uint8_t* row = raw + y * (stride + 1);
         if (!unfilter_scanline(row, prev_row, bpp, info.width)) {
-            heap_caps_free(raw);
+            embed::heap::free(raw);
             return -12;
         }
         prev_row = row + 1; // pixel data (skip filter byte)
     }
 
     // 6. Convert to RGBA8888
-    // SPIRAM — a 1024x1024 image needs 4 MB, far beyond internal RAM.
     size_t rgba_size = size_t(info.width) * info.height * 4;
     uint8_t* rgba = static_cast<uint8_t*>(
-        heap_caps_malloc(rgba_size, MALLOC_CAP_SPIRAM));
-    if (!rgba) {
-        rgba = static_cast<uint8_t*>(malloc(rgba_size));
-    }
+        embed::heap::mallocPreferPsram(rgba_size));
     if (!rgba) {
         ESP_LOGE(TAG_PNG, "RGBA buffer alloc failed");
-        heap_caps_free(raw);
+        embed::heap::free(raw);
         return -13;
     }
 
@@ -342,7 +335,7 @@ int png_decode_rgba(const uint8_t* data, size_t size,
                         trns, trns_len);
     }
 
-    heap_caps_free(raw);
+    embed::heap::free(raw);
 
     *out = rgba;
     *w = info.width;

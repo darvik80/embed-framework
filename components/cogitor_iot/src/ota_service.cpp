@@ -2,6 +2,7 @@
 
 #include "embed/registry.hpp"
 #include "embed/crypto.hpp"
+#include "embed/heap.hpp"
 #include "embed_core/firmware_slot.hpp"
 #include "embed_http_client/http_client.hpp"
 #include "cJSON.h"
@@ -27,6 +28,7 @@ namespace {
 struct TaskArg {
     OtaService* self = nullptr;
     OtaService::Firmware* fw = nullptr;
+    bool extStack = false;
 };
 
 const char* jsonString(cJSON* obj, const char* key)
@@ -234,8 +236,10 @@ void OtaService::schedule(Firmware fw)
     }
     cancel_.store(false);
 
-    auto* arg = new TaskArg{this, new Firmware(std::move(fw))};
-    if (xTaskCreate(otaTask, "cogitor_ota", kTaskStack, arg, kTaskPrio, nullptr) != pdPASS) {
+    auto* arg = new TaskArg{this, new Firmware(std::move(fw)), false};
+    if (embed::heap::createPreferPsram(
+            otaTask, "cogitor_ota", kTaskStack, arg, kTaskPrio, nullptr,
+            &arg->extStack) != pdPASS) {
         ESP_LOGE(TAG, "Failed to create OTA task");
         delete arg->fw;
         delete arg;
@@ -249,12 +253,13 @@ void OtaService::otaTask(void* raw)
     auto* arg = static_cast<TaskArg*>(raw);
     OtaService* self = arg->self;
     Firmware* fw = arg->fw;
+    const bool ext = arg->extStack;
     delete arg;
 
     self->perform(*fw);
     delete fw;
     self->inProgress_.store(false);
-    vTaskDelete(nullptr);
+    embed::heap::deleteSelf(ext);
 }
 
 void OtaService::report(const char* module, int step, const char* desc)

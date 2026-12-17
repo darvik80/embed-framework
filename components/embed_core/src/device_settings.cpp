@@ -1,5 +1,6 @@
 #include "embed_core/device_settings.hpp"
 #include "embed_core/nvs_store.hpp"
+#include "embed/heap.hpp"
 
 #include "driver/gpio.h"
 #include "esp_attr.h"
@@ -262,6 +263,8 @@ bool factoryResetGpioHeld()
     return resetGpioLow();
 }
 
+static bool s_gpioWatchExtStack = false;
+
 static void gpioWatchTask(void* /*arg*/)
 {
     ESP_LOGI(TAG, "BOOT gpio=%d hold=%dms -> factory reset",
@@ -279,7 +282,7 @@ static void gpioWatchTask(void* /*arg*/)
                 if (factoryResetSettings() == ESP_OK) {
                     scheduleReboot(300);
                 }
-                vTaskDelete(nullptr);
+                embed::heap::deleteSelf(s_gpioWatchExtStack);
                 return;
             }
         } else if (holding) {
@@ -300,21 +303,25 @@ void startFactoryResetGpioWatch()
         return;
     }
     started = true;
-    xTaskCreate(gpioWatchTask, "rst_gpio", 4096, nullptr, 4, nullptr);
+    (void)embed::heap::createPreferPsram(
+        gpioWatchTask, "rst_gpio", 4096, nullptr, 4, nullptr, &s_gpioWatchExtStack);
 }
 
 void scheduleReboot(uint32_t delayMs)
 {
     // ESP_LOG + esp_restart need headroom; 2 KiB overflowed under flash-encrypt.
     // One-shot: ignore further scheduleReboot while a reboot task is already armed.
+    // Task never returns (esp_restart) — no deleteSelf needed.
     static TaskHandle_t handle = nullptr;
     if (handle != nullptr) {
         ESP_LOGW(TAG, "reboot already scheduled — ignore delay=%lu",
                  static_cast<unsigned long>(delayMs));
         return;
     }
-    if (xTaskCreate(rebootTask, "reboot", 4096, reinterpret_cast<void*>(delayMs), 5,
-                    &handle) != pdPASS) {
+    bool ext = false;
+    if (embed::heap::createPreferPsram(
+            rebootTask, "reboot", 4096, reinterpret_cast<void*>(delayMs), 5,
+            &handle, &ext) != pdPASS) {
         handle = nullptr;
         ESP_LOGE(TAG, "reboot task create failed");
     }
