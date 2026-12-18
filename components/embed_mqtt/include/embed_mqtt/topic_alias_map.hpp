@@ -1,5 +1,7 @@
 #pragma once
 
+#include "embed/types.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -36,7 +38,7 @@ public:
             return {};
         }
         for (std::size_t i = 0; i < slots_; ++i) {
-            if (std::strcmp(entries_[i].topic, topic) == 0) {
+            if (std::strcmp(entries_[i].topic.data(), topic) == 0) {
                 return {entries_[i].alias, !entries_[i].registered};
             }
         }
@@ -44,7 +46,7 @@ public:
             return {};
         }
         Entry& entry = entries_[slots_];
-        std::memcpy(entry.topic, topic, len + 1);
+        std::memcpy(entry.topic.data(), topic, len + 1);
         entry.alias = static_cast<std::uint16_t>(slots_ + 1);
         entry.registered = false;
         ++slots_;
@@ -86,7 +88,7 @@ public:
 
 private:
     struct Entry {
-        char topic[TopicCapacity];
+        embed::array<char, TopicCapacity> topic{};
         std::uint16_t alias;
         bool registered;
     };

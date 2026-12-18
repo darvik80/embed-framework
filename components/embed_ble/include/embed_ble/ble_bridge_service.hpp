@@ -2,9 +2,11 @@
 
 #include "embed_ble/ble_service.hpp"
 
+#include "embed/types.hpp"
 #include "net/net_link.h"
 
 #include <memory>
+#include <string_view>
 
 namespace net {
 class NetLinkTask;
@@ -34,9 +36,10 @@ private:
         uint16_t hApply = 0;
         uint16_t hRx = 0;
         uint16_t hTx = 0;
-        char ssid[33]{};
-        char pass[65]{};
-        char line[320]{};
+        embed::array<char, 33> ssid{};
+        embed::array<char, 65> pass{};
+        embed::array<char, 320> line{};
+        [[nodiscard]] std::string_view lineView() const { return line.data(); }
         size_t lineLen = 0;
     };
 

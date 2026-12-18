@@ -38,7 +38,8 @@ public:
 
 private:
     IotService* iot_ = nullptr;
-    esp_timer_handle_t verifyTimer_ = nullptr;
+    embed::EspTimer verifyTimer_;
+    embed::Task otaTaskHandle_;
     bool enabled_ = true;
     std::atomic<bool> inProgress_{false};
     std::atomic<bool> cancel_{false};

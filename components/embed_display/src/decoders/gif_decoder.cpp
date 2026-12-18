@@ -298,7 +298,11 @@ GifHandle* gif_open(const uint8_t* data, size_t size)
 {
     if (size < 13) return nullptr;
 
-    auto* g = new GifHandle{};
+    auto* g = embed::heap::construct<GifHandle>();
+    if (!g) {
+        ESP_LOGE(TAG_GIF, "GifHandle alloc failed");
+        return nullptr;
+    }
     g->data = data;
     g->size = size;
     g->pos  = 0;
@@ -310,7 +314,7 @@ GifHandle* gif_open(const uint8_t* data, size_t size)
     if (std::memcmp(sig, "GIF87a", 6) != 0 &&
         std::memcmp(sig, "GIF89a", 6) != 0) {
         ESP_LOGE(TAG_GIF, "invalid GIF signature");
-        delete g;
+        embed::heap::destroy(g);
         return nullptr;
     }
 
@@ -327,7 +331,7 @@ GifHandle* gif_open(const uint8_t* data, size_t size)
     if (g->info.canvas_w == 0 || g->info.canvas_h == 0 ||
         g->info.canvas_w > 2048 || g->info.canvas_h > 2048) {
         ESP_LOGE(TAG_GIF, "invalid canvas %ux%u", g->info.canvas_w, g->info.canvas_h);
-        delete g;
+        embed::heap::destroy(g);
         return nullptr;
     }
 
@@ -347,7 +351,7 @@ GifHandle* gif_open(const uint8_t* data, size_t size)
         ESP_LOGE(TAG_GIF, "canvas alloc failed (%u bytes)", (unsigned)canvas_bytes);
         embed::heap::free(g->canvas);
         embed::heap::free(g->canvas_prev);
-        delete g;
+        embed::heap::destroy(g);
         return nullptr;
     }
 
@@ -371,7 +375,7 @@ GifHandle* gif_open(const uint8_t* data, size_t size)
         ESP_LOGE(TAG_GIF, "LZW buffer alloc failed");
         embed::heap::free(g->canvas);
         embed::heap::free(g->canvas_prev);
-        delete g;
+        embed::heap::destroy(g);
         return nullptr;
     }
 
@@ -383,7 +387,7 @@ GifHandle* gif_open(const uint8_t* data, size_t size)
         embed::heap::free(g->lzw_out);
         embed::heap::free(g->canvas);
         embed::heap::free(g->canvas_prev);
-        delete g;
+        embed::heap::destroy(g);
         return nullptr;
     }
     std::memset(g->lzw_state, 0, sizeof(LzwState));
@@ -405,7 +409,7 @@ void gif_close(GifHandle* g) {
     embed::heap::free(g->canvas);
     embed::heap::free(g->canvas_prev);
     embed::heap::free(g->lzw_out);
-    delete g;
+    embed::heap::destroy(g);
 }
 
 // ── Accessors ──────────────────────────────────────────────────────────

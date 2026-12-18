@@ -55,8 +55,8 @@ bool loadWifiFrom(const char* ns, WifiSettings& out)
     if (store.open(ns) != ESP_OK) {
         return false;
     }
-    const bool have = store.getString("ssid", out.ssid, sizeof(out.ssid)) && out.ssid[0];
-    store.getString("pass", out.password, sizeof(out.password));
+    const bool have = store.getString("ssid", out.ssid.data(), out.ssid.size()) && out.ssid[0];
+    store.getString("pass", out.password.data(), out.password.size());
     return have;
 }
 
@@ -67,9 +67,9 @@ esp_err_t saveWifiTo(const char* ns, const WifiSettings& in)
     if (err != ESP_OK) {
         return err;
     }
-    err = store.setString("ssid", in.ssid);
+    err = store.setString("ssid", in.ssid.data());
     if (err == ESP_OK) {
-        err = store.setString("pass", in.password);
+        err = store.setString("pass", in.password.data());
     }
     if (err == ESP_OK) {
         err = store.commit();

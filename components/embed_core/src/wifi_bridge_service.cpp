@@ -22,8 +22,8 @@ bool resolveWifiSettings(WifiSettings& ws)
 {
     ws = {};
     if (!loadWifiSettings(ws) || ws.ssid[0] == '\0') {
-        std::strncpy(ws.ssid, CONFIG_EMBED_WIFI_SSID, sizeof(ws.ssid) - 1);
-        std::strncpy(ws.password, CONFIG_EMBED_WIFI_PASSWORD, sizeof(ws.password) - 1);
+        std::strncpy(ws.ssid.data(), CONFIG_EMBED_WIFI_SSID, ws.ssid.size() - 1);
+        std::strncpy(ws.password.data(), CONFIG_EMBED_WIFI_PASSWORD, ws.password.size() - 1);
         if (ws.ssid[0] == '\0') {
             ESP_LOGE(TAG, "no ssid");
             return false;
@@ -32,10 +32,10 @@ bool resolveWifiSettings(WifiSettings& ws)
         if (saveErr != ESP_OK) {
             ESP_LOGW(TAG, "seed persist: %s", esp_err_to_name(saveErr));
         } else {
-            ESP_LOGD(TAG, "seed ssid=%s", ws.ssid);
+            ESP_LOGD(TAG, "seed ssid=%s", ws.ssid.data());
         }
     } else {
-        ESP_LOGD(TAG, "nvs ssid=%s", ws.ssid);
+        ESP_LOGD(TAG, "nvs ssid=%s", ws.ssid.data());
     }
     return true;
 }
@@ -110,8 +110,8 @@ void WifiBridgeService::start()
     impl_->pass[0] = '\0';
     WifiSettings ws{};
     if (resolveWifiSettings(ws)) {
-        std::strncpy(impl_->ssid, ws.ssid, sizeof(impl_->ssid) - 1);
-        std::strncpy(impl_->pass, ws.password, sizeof(impl_->pass) - 1);
+        std::strncpy(impl_->ssid, ws.ssid.data(), sizeof(impl_->ssid) - 1);
+        std::strncpy(impl_->pass, ws.password.data(), sizeof(impl_->pass) - 1);
     } else {
         ESP_LOGW(TAG, "no host ssid; asking the bridge to reuse stored credentials");
     }

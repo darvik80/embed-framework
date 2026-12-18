@@ -13,6 +13,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <new>
+#include <utility>
 
 #if defined(ESP_PLATFORM) && __has_include("esp_heap_caps.h")
 #include "esp_heap_caps.h"
@@ -78,6 +80,93 @@ namespace embed::heap {
         std::memset(p, 0, n);
     }
     return p;
+}
+
+/// Owns one heap_caps allocation (any caps, including DMA internal RAM).
+class CapsBuf {
+public:
+    CapsBuf() = default;
+    ~CapsBuf() { reset(); }
+
+    CapsBuf(const CapsBuf&) = delete;
+    CapsBuf& operator=(const CapsBuf&) = delete;
+
+    CapsBuf(CapsBuf&& other) noexcept : ptr_(other.ptr_), len_(other.len_)
+    {
+        other.ptr_ = nullptr;
+        other.len_ = 0;
+    }
+    CapsBuf& operator=(CapsBuf&& other) noexcept
+    {
+        if (this != &other) {
+            reset();
+            ptr_ = other.ptr_;
+            len_ = other.len_;
+            other.ptr_ = nullptr;
+            other.len_ = 0;
+        }
+        return *this;
+    }
+
+    [[nodiscard]] static CapsBuf alloc(size_t n, uint32_t caps)
+    {
+        CapsBuf out;
+        if (n == 0) {
+            return out;
+        }
+#if EMBED_HEAP_CAPS
+        out.ptr_ = heap_caps_malloc(n, caps);
+#else
+        (void)caps;
+        out.ptr_ = std::malloc(n);
+#endif
+        if (out.ptr_) {
+            out.len_ = n;
+        }
+        return out;
+    }
+
+    void reset()
+    {
+        if (ptr_) {
+#if EMBED_HEAP_CAPS
+            heap_caps_free(ptr_);
+#else
+            std::free(ptr_);
+#endif
+            ptr_ = nullptr;
+        }
+        len_ = 0;
+    }
+
+    [[nodiscard]] void* get() const { return ptr_; }
+    [[nodiscard]] size_t size() const { return len_; }
+    explicit operator bool() const { return ptr_ != nullptr; }
+
+private:
+    void*  ptr_ = nullptr;
+    size_t len_ = 0;
+};
+
+/// Placement-new on prefer-PSRAM memory. Null on OOM. No throwing `new`.
+template <class T, class... Args>
+[[nodiscard]] T* construct(Args&&... args)
+{
+    void* mem = mallocPreferPsram(sizeof(T));
+    if (!mem) {
+        return nullptr;
+    }
+    return new (mem) T(std::forward<Args>(args)...);
+}
+
+template <class T>
+void destroy(T* p)
+{
+    if (!p) {
+        return;
+    }
+    p->~T();
+    free(p);
 }
 
 inline void free(void* p)

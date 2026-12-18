@@ -25,6 +25,7 @@ idf_component_register(
         "src/nvs_store.cpp"
         "src/device_settings.cpp"
         "src/firmware_slot.cpp"
+        "src/button_service.cpp"
         ${embed_core_bridge_src}
     INCLUDE_DIRS
         "include"

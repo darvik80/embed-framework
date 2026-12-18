@@ -28,7 +28,6 @@ namespace {
 struct TaskArg {
     OtaService* self = nullptr;
     OtaService::Firmware* fw = nullptr;
-    bool extStack = false;
 };
 
 const char* jsonString(cJSON* obj, const char* key)
@@ -72,8 +71,8 @@ void OtaService::start()
             .name = "ota_verify",
             .skip_unhandled_events = true
         };
-        if (esp_timer_create(&args, &verifyTimer_) == ESP_OK) {
-            esp_timer_start_once(verifyTimer_, 90ULL * 1000 * 1000);
+        if (verifyTimer_.create(args)) {
+            esp_timer_start_once(verifyTimer_.get(), 90ULL * 1000 * 1000);
         }
     }
 
@@ -83,11 +82,11 @@ void OtaService::start()
 void OtaService::stop()
 {
     cancel_.store(true);
-    if (verifyTimer_) {
-        esp_timer_stop(verifyTimer_);
-        esp_timer_delete(verifyTimer_);
-        verifyTimer_ = nullptr;
+    verifyTimer_.reset();
+    for (int i = 0; i < 200 && inProgress_.load(); ++i) {
+        vTaskDelay(pdMS_TO_TICKS(20));
     }
+    otaTaskHandle_.reset();
     updateSlot_.disconnect();
     cancelSlot_.disconnect();
     transportConnectedSlot_.disconnect();
@@ -105,11 +104,7 @@ void OtaService::confirmPendingImage()
     ESP_LOGI(TAG, "image valid (session up)");
     esp_ota_mark_app_valid_cancel_rollback();
     embed::noteFirmwareConfirmed();
-    if (verifyTimer_) {
-        esp_timer_stop(verifyTimer_);
-        esp_timer_delete(verifyTimer_);
-        verifyTimer_ = nullptr;
-    }
+    verifyTimer_.reset();
 }
 
 void OtaService::onTransportConnected(const IotConnected&, void* ctx)
@@ -121,9 +116,8 @@ void OtaService::verifyTimeout(void* arg)
 {
     auto* self = static_cast<OtaService*>(arg);
     ESP_LOGE(TAG, "MQTT not up in 90s after OTA — rolling back");
-    if (self && self->verifyTimer_) {
-        esp_timer_delete(self->verifyTimer_);
-        self->verifyTimer_ = nullptr;
+    if (self) {
+        self->verifyTimer_.reset();
     }
     if (esp_ota_mark_app_invalid_rollback_and_reboot() == ESP_OK) {
         return;
@@ -236,13 +230,29 @@ void OtaService::schedule(Firmware fw)
     }
     cancel_.store(false);
 
-    auto* arg = new TaskArg{this, new Firmware(std::move(fw)), false};
-    if (embed::heap::createPreferPsram(
-            otaTask, "cogitor_ota", kTaskStack, arg, kTaskPrio, nullptr,
-            &arg->extStack) != pdPASS) {
+    Firmware* firmware = embed::heap::construct<Firmware>(std::move(fw));
+    if (!firmware) {
+        ESP_LOGE(TAG, "OTA firmware alloc failed");
+        inProgress_.store(false);
+        report("main", -3, "ota alloc failed");
+        return;
+    }
+    TaskArg* arg = embed::heap::construct<TaskArg>();
+    if (!arg) {
+        embed::heap::destroy(firmware);
+        ESP_LOGE(TAG, "OTA task arg alloc failed");
+        inProgress_.store(false);
+        report("main", -3, "ota alloc failed");
+        return;
+    }
+    arg->self = this;
+    arg->fw = firmware;
+    otaTaskHandle_.reset();
+    otaTaskHandle_ = embed::Task::create(otaTask, "cogitor_ota", kTaskStack, arg, kTaskPrio);
+    if (!otaTaskHandle_) {
         ESP_LOGE(TAG, "Failed to create OTA task");
-        delete arg->fw;
-        delete arg;
+        embed::heap::destroy(arg->fw);
+        embed::heap::destroy(arg);
         inProgress_.store(false);
         report("main", -3, "failed to start ota task");
     }
@@ -253,13 +263,12 @@ void OtaService::otaTask(void* raw)
     auto* arg = static_cast<TaskArg*>(raw);
     OtaService* self = arg->self;
     Firmware* fw = arg->fw;
-    const bool ext = arg->extStack;
-    delete arg;
+    embed::heap::destroy(arg);
 
     self->perform(*fw);
-    delete fw;
+    embed::heap::destroy(fw);
     self->inProgress_.store(false);
-    embed::heap::deleteSelf(ext);
+    vTaskSuspend(nullptr);
 }
 
 void OtaService::report(const char* module, int step, const char* desc)

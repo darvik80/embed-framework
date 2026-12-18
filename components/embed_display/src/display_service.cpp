@@ -1,4 +1,5 @@
 #include "display/display_service.hpp"
+#include "embed/bytes.hpp"
 #include "embed/heap.hpp"
 
 #include "esp_lcd_panel_io.h"
@@ -24,8 +25,16 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <span>
 
 static constexpr char TAG[] = "disp";
+
+namespace {
+embed::heap::CapsBuf dmaPixels(size_t count, uint32_t caps)
+{
+    return embed::heap::CapsBuf::alloc(count * sizeof(uint16_t), caps);
+}
+} // namespace
 
 // ── Pin mapping (from Kconfig) ─────────────────────────────────────────
 
@@ -277,18 +286,16 @@ namespace embed::display
 
         // Fill white before turning on to avoid garbage flash
         {
-            uint16_t* whiteLine = static_cast<uint16_t*>(heap_caps_malloc(
-                width_ * sizeof(uint16_t), MALLOC_CAP_DMA));
+            auto whiteLine = dmaPixels(static_cast<size_t>(width_), MALLOC_CAP_DMA);
             if (whiteLine)
             {
+                auto* px = static_cast<uint16_t*>(whiteLine.get());
                 const uint16_t fill = panel565(0x0000); // black clear
-                for (int i = 0; i < width_; ++i) whiteLine[i] = fill;
+                for (int i = 0; i < width_; ++i) px[i] = fill;
                 for (int y = 0; y < height_; ++y)
                 {
-                    esp_lcd_panel_draw_bitmap(panelHandle, 0, y, width_, y + 1,
-                                              whiteLine);
+                    esp_lcd_panel_draw_bitmap(panelHandle, 0, y, width_, y + 1, px);
                 }
-                heap_caps_free(whiteLine);
             } else
             {
                 ESP_LOGW(TAG, "failed to allocate memory for white line");
@@ -328,12 +335,9 @@ namespace embed::display
         const size_t bytes =
             static_cast<size_t>(width_) * static_cast<size_t>(height_) *
             sizeof(uint16_t);
-        softFb_ = static_cast<uint16_t*>(
-            embed::heap::mallocPreferPsram(bytes));
+        softStore_ = embed::bytes::calloc(bytes);
+        softFb_ = reinterpret_cast<uint16_t*>(softStore_.data);
         if (softFb_) {
-            for (size_t i = 0; i < bytes / sizeof(uint16_t); ++i) {
-                softFb_[i] = 0;
-            }
             ESP_LOGI(TAG, "soft FB %dx%d (%u B)", width_, height_,
                      static_cast<unsigned>(bytes));
         } else {
@@ -430,8 +434,9 @@ namespace embed::display
         const size_t stripBytes =
             static_cast<size_t>(width_) * static_cast<size_t>(kStripLines) *
             sizeof(uint16_t);
-        presentBuf_ = static_cast<uint16_t*>(
-            heap_caps_malloc(stripBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+        presentStore_ = embed::heap::CapsBuf::alloc(
+            stripBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        presentBuf_ = static_cast<uint16_t*>(presentStore_.get());
         if (!presentBuf_) {
             ESP_LOGW(TAG, "present strip OOM — panel stays line-drawn");
             return false;
@@ -545,15 +550,14 @@ namespace embed::display
             return;
         }
         auto* panel = static_cast<esp_lcd_panel_handle_t>(panelHandle_);
-        uint16_t* line = static_cast<uint16_t*>(heap_caps_malloc(
-            width_ * sizeof(uint16_t), MALLOC_CAP_DMA));
-        if (!line) return;
+        auto lineBuf = dmaPixels(static_cast<size_t>(width_), MALLOC_CAP_DMA);
+        if (!lineBuf) return;
+        auto* line = static_cast<uint16_t*>(lineBuf.get());
         const uint16_t px = panel565(c);
         for (int i = 0; i < width_; ++i) line[i] = px;
         for (int y = 0; y < height_; ++y) {
             esp_lcd_panel_draw_bitmap(panel, 0, y, width_, y + 1, line);
         }
-        heap_caps_free(line);
     }
 
     // ── Draw text (8×8 bitmap font) ────────────────────────────────────────
@@ -666,16 +670,15 @@ namespace embed::display
         if (x1 >= x2 || y1 >= y2) return;
 
         const int cols = x2 - x1;
-        uint16_t* line = static_cast<uint16_t*>(
-            heap_caps_malloc(cols * sizeof(uint16_t), MALLOC_CAP_DMA));
-        if (!line) return;
+        auto lineBuf = dmaPixels(static_cast<size_t>(cols), MALLOC_CAP_DMA);
+        if (!lineBuf) return;
+        auto* line = static_cast<uint16_t*>(lineBuf.get());
         for (int row = y1; row < y2; ++row)
         {
             const uint16_t* src = rgb565 + (row - y) * w + (x1 - x);
             for (int i = 0; i < cols; ++i) line[i] = panel565(src[i]);
             esp_lcd_panel_draw_bitmap(panel, x1, row, x2, row + 1, line);
         }
-        heap_caps_free(line);
         stampSoftFb(x, y, w, h, rgb565, w);
     }
 
@@ -699,9 +702,9 @@ namespace embed::display
         if (!panelHandle_ || !data || size == 0) return false;
         auto* panel = static_cast<esp_lcd_panel_handle_t>(panelHandle_);
 
-        uint8_t* rgba = nullptr;
+        embed::bytes rgba;
         uint32_t pw = 0, ph = 0;
-        int err = png_decode_rgba(data, size, &rgba, &pw, &ph);
+        int err = png_decode_rgba(std::span<const uint8_t>{data, size}, rgba, &pw, &ph);
         if (err != 0 || !rgba)
         {
             ESP_LOGE(TAG, "PNG decode failed: %d", err);
@@ -711,13 +714,12 @@ namespace embed::display
         ESP_LOGI(TAG, "PNG decoded: %ux%u, drawing at (%d,%d)", pw, ph, x, y);
 
         // Allocate DMA line buffer (RGB565)
-        uint16_t* line = static_cast<uint16_t*>(
-            heap_caps_malloc(pw * sizeof(uint16_t), MALLOC_CAP_DMA));
-        if (!line)
+        auto lineBuf = dmaPixels(pw, MALLOC_CAP_DMA);
+        if (!lineBuf)
         {
-            free(rgba);
             return false;
         }
+        auto* line = static_cast<uint16_t*>(lineBuf.get());
 
         // Push RGBA → RGB565 line-by-line
         for (uint32_t row = 0; row < ph; ++row)
@@ -725,7 +727,7 @@ namespace embed::display
             int ly = y + static_cast<int>(row);
             if (ly < 0 || ly >= height_) continue;
 
-            const uint8_t* src = rgba + row * pw * 4;
+            const uint8_t* src = rgba.data + row * pw * 4;
             for (uint32_t col = 0; col < pw; ++col)
             {
                 uint8_t r = src[col * 4 + 0];
@@ -762,8 +764,6 @@ namespace embed::display
             }
         }
 
-        heap_caps_free(line);
-        free(rgba);
         return true;
     }
 
@@ -787,9 +787,9 @@ namespace embed::display
         if (!panelHandle_ || !data || size == 0) return false;
         auto* panel = static_cast<esp_lcd_panel_handle_t>(panelHandle_);
 
-        uint8_t* rgba = nullptr;
+        embed::bytes rgba;
         uint32_t pw = 0, ph = 0;
-        int err = png_decode_rgba(data, size, &rgba, &pw, &ph);
+        int err = png_decode_rgba(std::span<const uint8_t>{data, size}, rgba, &pw, &ph);
         if (err != 0 || !rgba)
         {
             ESP_LOGE(TAG, "PNG decode failed: %d", err);
@@ -822,17 +822,14 @@ namespace embed::display
         ESP_LOGI(TAG, "PNG %ux%u scaled to %dx%d, drawing at (%d,%d)",
                  pw, ph, dw, dh, ox, oy);
 
-        uint16_t* line = static_cast<uint16_t*>(
-            heap_caps_malloc(dw * sizeof(uint16_t), MALLOC_CAP_DMA));
-        uint16_t* nativeLine = static_cast<uint16_t*>(
-            embed::heap::mallocPreferPsram(dw * sizeof(uint16_t)));
-        if (!line || !nativeLine)
+        auto lineBuf = dmaPixels(static_cast<size_t>(dw), MALLOC_CAP_DMA);
+        embed::bytes nativeStore = embed::bytes::alloc(static_cast<size_t>(dw) * sizeof(uint16_t));
+        if (!lineBuf || !nativeStore)
         {
-            heap_caps_free(line);
-            heap_caps_free(nativeLine);
-            free(rgba);
             return false;
         }
+        auto* line = static_cast<uint16_t*>(lineBuf.get());
+        auto* nativeLine = reinterpret_cast<uint16_t*>(nativeStore.data);
 
         // Bilinear resample row-by-row, alpha-blend over dark bg, then
         // pack to RGB565 (panel BE + soft-FB native).
@@ -848,8 +845,8 @@ namespace embed::display
             const uint32_t ify = 65536 - fy;
             const uint32_t sy0 = (sy0_raw < ph) ? sy0_raw : ph - 1;
             const uint32_t sy1 = (sy0 + 1 < ph) ? sy0 + 1 : ph - 1;
-            const uint8_t* row0 = rgba + static_cast<size_t>(sy0) * pw * 4;
-            const uint8_t* row1 = rgba + static_cast<size_t>(sy1) * pw * 4;
+            const uint8_t* row0 = rgba.data + static_cast<size_t>(sy0) * pw * 4;
+            const uint8_t* row1 = rgba.data + static_cast<size_t>(sy1) * pw * 4;
 
             for (int dx = 0; dx < dw; ++dx)
             {
@@ -907,9 +904,6 @@ namespace embed::display
             }
         }
 
-        heap_caps_free(line);
-        heap_caps_free(nativeLine);
-        free(rgba);
         return true;
     }
 
@@ -946,9 +940,9 @@ namespace embed::display
 
         // SPI DMA needs DMA-capable memory: copy each row from the
         // (flash-mapped) source into internal RAM before pushing it.
-        uint16_t* line = static_cast<uint16_t*>(
-            heap_caps_malloc(w * sizeof(uint16_t), MALLOC_CAP_DMA));
-        if (!line) return;
+        auto lineBuf = dmaPixels(static_cast<size_t>(w), MALLOC_CAP_DMA);
+        if (!lineBuf) return;
+        auto* line = static_cast<uint16_t*>(lineBuf.get());
 
         for (int row = y1; row < y2; ++row)
         {
@@ -958,7 +952,6 @@ namespace embed::display
                                       line + (x1 - x));
         }
 
-        heap_caps_free(line);
         stampSoftFb(x, y, w, h, rgb565, w);
     }
 
@@ -1078,16 +1071,10 @@ namespace embed::display
             panelHandle_ = nullptr;
             ESP_LOGI(TAG, "display stopped");
         }
-        if (softFb_)
-        {
-            heap_caps_free(softFb_);
-            softFb_ = nullptr;
-        }
-        if (presentBuf_)
-        {
-            heap_caps_free(presentBuf_);
-            presentBuf_ = nullptr;
-        }
+        softStore_.free();
+        softFb_ = nullptr;
+        presentStore_.reset();
+        presentBuf_ = nullptr;
         if (drawLock_) {
             vSemaphoreDelete(drawLock_);
             drawLock_ = nullptr;

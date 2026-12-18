@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <string_view>
 
 #if defined(ESP_PLATFORM) && __has_include("esp_heap_caps.h")
@@ -87,6 +88,26 @@ struct bytes {
         out.data = static_cast<uint8_t*>(p);
         out.len = n;
         return out;
+    }
+
+    /// Zeroed allocation. Empty on OOM.
+    [[nodiscard]] static bytes calloc(size_t n)
+    {
+        bytes out = alloc(n);
+        if (out.data) {
+            std::memset(out.data, 0, n);
+        }
+        return out;
+    }
+
+    [[nodiscard]] std::span<uint8_t> span() noexcept
+    {
+        return data ? std::span<uint8_t>{data, len} : std::span<uint8_t>{};
+    }
+
+    [[nodiscard]] std::span<const uint8_t> span() const noexcept
+    {
+        return data ? std::span<const uint8_t>{data, len} : std::span<const uint8_t>{};
     }
 
     /// Copy `n` bytes from `src`. Empty on OOM / oversize.

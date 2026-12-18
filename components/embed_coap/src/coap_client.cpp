@@ -5,6 +5,8 @@
 
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -66,7 +68,11 @@ struct Client::Outgoing {
     uint8_t* body = nullptr;   ///< owned until handed to libcoap (then nulled)
     size_t bodyLen = 0;
 
-    ~Outgoing() { delete[] body; }
+    ~Outgoing()
+    {
+        embed::heap::free(body);
+        body = nullptr;
+    }
 };
 
 /// libcoap C callbacks. Friend of Client; they only forward to Client members.
@@ -263,7 +269,7 @@ struct CoapCallbacks {
 
     static void releaseBody(coap_session_t* /*session*/, void* appPtr)
     {
-        delete[] static_cast<uint8_t*>(appPtr);
+        embed::heap::free(appPtr);
     }
 };
 
@@ -287,14 +293,8 @@ Client::~Client()
     stop();
     flushQueue(queue_);
     flushQueue(urgentQueue_);
-    if (queue_) {
-        vQueueDelete(queue_);
-        queue_ = nullptr;
-    }
-    if (urgentQueue_) {
-        vQueueDelete(urgentQueue_);
-        urgentQueue_ = nullptr;
-    }
+    queue_.reset();
+    urgentQueue_.reset();
 }
 
 bool Client::observe(std::string_view path)
@@ -319,23 +319,21 @@ bool Client::start()
     }
 
     if (!queue_) {
-        queue_ = xQueueCreate(kQueueDepth, sizeof(Outgoing*));
+        queue_ = embed::Queue::create(kQueueDepth, sizeof(Outgoing*));
         if (!queue_) return false;
     }
     if (!urgentQueue_) {
-        urgentQueue_ = xQueueCreate(kQueueDepth, sizeof(Outgoing*));
+        urgentQueue_ = embed::Queue::create(kQueueDepth, sizeof(Outgoing*));
         if (!urgentQueue_) return false;
     }
 
     stop_ = false;
     running_ = true;
-    if (embed::heap::createPreferPsram(
-            &Client::taskEntry, "embed_coap", kTaskStackBytes, this,
-            kTaskPriority, &task_, &taskExtStack_) != pdPASS) {
+    task_ = embed::Task::create(&Client::taskEntry, "embed_coap", kTaskStackBytes, this,
+                                kTaskPriority);
+    if (!task_) {
         ESP_LOGE(TAG, "failed to create client task");
         running_ = false;
-        task_ = nullptr;
-        taskExtStack_ = false;
         return false;
     }
     return true;
@@ -348,29 +346,42 @@ void Client::stop()
     for (int i = 0; i < 100 && running_; ++i) {
         vTaskDelay(pdMS_TO_TICKS(20));
     }
-    task_ = nullptr;
+    if (running_) {
+        ESP_LOGW(TAG, "client task join timeout — force delete");
+    }
+    task_.reset();
 }
 
 bool Client::request(Method method, std::string_view path, std::string_view body,
                      uint16_t contentFormat, bool urgent)
 {
-    QueueHandle_t q = urgent ? urgentQueue_ : queue_;
+    embed::Queue& q = urgent ? urgentQueue_ : queue_;
     if (!q || !connected_ || path.size() >= kPathMax) return false;
 
-    std::unique_ptr<Outgoing> item(new Outgoing());
+    Outgoing* created = embed::heap::construct<Outgoing>();
+    if (!created) {
+        return false;
+    }
+    struct OutgoingDeleter {
+        void operator()(Outgoing* p) const { embed::heap::destroy(p); }
+    };
+    std::unique_ptr<Outgoing, OutgoingDeleter> item(created);
     item->method = method;
     item->contentFormat = contentFormat;
     std::memcpy(item->path, path.data(), path.size());
     item->path[path.size()] = '\0';
     if (!body.empty()) {
-        item->body = new uint8_t[body.size()];
+        item->body = static_cast<uint8_t*>(embed::heap::mallocPreferPsram(body.size()));
+        if (!item->body) {
+            return false;
+        }
         std::memcpy(item->body, body.data(), body.size());
         item->bodyLen = body.size();
     }
 
     Outgoing* raw = item.get();
-    if (xQueueSend(q, &raw, 0) != pdTRUE) {
-        return false;   // unique_ptr frees the item
+    if (q.send(&raw, 0) != pdTRUE) {
+        return false;
     }
     item.release();
     return true;
@@ -379,35 +390,29 @@ bool Client::request(Method method, std::string_view path, std::string_view body
 size_t Client::outboundQueued() const
 {
     size_t n = 0;
-    if (queue_) {
-        n += uxQueueMessagesWaiting(queue_);
-    }
-    if (urgentQueue_) {
-        n += uxQueueMessagesWaiting(urgentQueue_);
-    }
+    n += queue_.waiting();
+    n += urgentQueue_.waiting();
     return n;
 }
 
-void Client::flushQueue(QueueHandle_t q)
+void Client::flushQueue(embed::Queue& q)
 {
     if (!q) {
         return;
     }
     Outgoing* item = nullptr;
-    while (xQueueReceive(q, &item, 0) == pdTRUE) {
-        delete item;
+    while (q.receive(&item, 0) == pdTRUE) {
+        embed::heap::destroy(item);
     }
 }
 
 void Client::taskEntry(void* arg)
 {
     auto* self = static_cast<Client*>(arg);
-    const bool ext = self->taskExtStack_;
     self->run();
     self->running_ = false;
-    self->task_ = nullptr;
-    self->taskExtStack_ = false;
-    embed::heap::deleteSelf(ext);
+    // Owner joins in stop() and deletes via embed::Task.
+    vTaskSuspend(nullptr);
 }
 
 void Client::run()
@@ -780,9 +785,9 @@ void Client::drainQueue()
 {
     // DTLS NSTART=1: one CON per tick. Prefer urgent (RPC r/res) over telemetry.
     Outgoing* item = nullptr;
-    if (urgentQueue_ && xQueueReceive(urgentQueue_, &item, 0) == pdTRUE) {
+    if (urgentQueue_ && urgentQueue_.receive(&item, 0) == pdTRUE) {
         // ok
-    } else if (queue_ && xQueueReceive(queue_, &item, 0) == pdTRUE) {
+    } else if (queue_ && queue_.receive(&item, 0) == pdTRUE) {
         // ok
     } else {
         return;
@@ -790,13 +795,16 @@ void Client::drainQueue()
     if (connected_ && session_) {
         sendOutgoing(item);
     } else {
-        delete item;
+        embed::heap::destroy(item);
     }
 }
 
 void Client::sendOutgoing(Outgoing* item)
 {
-    std::unique_ptr<Outgoing> owner(item);
+    struct OutgoingDeleter {
+        void operator()(Outgoing* p) const { embed::heap::destroy(p); }
+    };
+    std::unique_ptr<Outgoing, OutgoingDeleter> owner(item);
 
     const coap_pdu_code_t code = item->method == Method::Get   ? COAP_REQUEST_CODE_GET
                                : item->method == Method::Put   ? COAP_REQUEST_CODE_PUT
@@ -828,7 +836,7 @@ void Client::sendOutgoing(Outgoing* item)
         if (coap_add_data_large_request(session_, pdu, item->bodyLen, body,
                                         &CoapCallbacks::releaseBody, body) != 1) {
             ESP_LOGW(TAG, "add body failed (%s)", item->path);
-            delete[] body;
+            embed::heap::free(body);
             coap_delete_pdu(pdu);
             return;
         }

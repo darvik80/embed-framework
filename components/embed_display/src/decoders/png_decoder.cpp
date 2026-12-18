@@ -4,6 +4,7 @@
 
 #include "png_decoder.hpp"
 #include "tiny_inflate.hpp"
+#include "embed/bytes.hpp"
 #include "embed/heap.hpp"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
@@ -153,14 +154,16 @@ static void convert_to_rgba(const uint8_t* src, uint8_t* dst,
 
 namespace embed::display {
 
-int png_decode_rgba(const uint8_t* data, size_t size,
-                    uint8_t** out, uint32_t* w, uint32_t* h)
+int png_decode_rgba(std::span<const uint8_t> png, embed::bytes& out,
+                    uint32_t* w, uint32_t* h)
 {
-    *out = nullptr;
+    out.free();
     *w = *h = 0;
+    const uint8_t* data = png.data();
+    const size_t size = png.size();
 
     // 1. Verify PNG signature
-    if (size < 8 || std::memcmp(data, kPngSig, 8) != 0) {
+    if (png.empty() || size < 8 || std::memcmp(data, kPngSig, 8) != 0) {
         ESP_LOGE(TAG_PNG, "invalid PNG signature");
         return -1;
     }
@@ -319,8 +322,7 @@ int png_decode_rgba(const uint8_t* data, size_t size,
 
     // 6. Convert to RGBA8888
     size_t rgba_size = size_t(info.width) * info.height * 4;
-    uint8_t* rgba = static_cast<uint8_t*>(
-        embed::heap::mallocPreferPsram(rgba_size));
+    embed::bytes rgba = embed::bytes::alloc(rgba_size);
     if (!rgba) {
         ESP_LOGE(TAG_PNG, "RGBA buffer alloc failed");
         embed::heap::free(raw);
@@ -329,7 +331,7 @@ int png_decode_rgba(const uint8_t* data, size_t size,
 
     for (uint32_t y = 0; y < info.height; ++y) {
         const uint8_t* src_row = raw + y * (stride + 1) + 1; // skip filter
-        uint8_t* dst_row = rgba + y * info.width * 4;
+        uint8_t* dst_row = rgba.data + y * info.width * 4;
         convert_to_rgba(src_row, dst_row, info.width,
                         info.color_type, palette, plte_entries,
                         trns, trns_len);
@@ -337,7 +339,7 @@ int png_decode_rgba(const uint8_t* data, size_t size,
 
     embed::heap::free(raw);
 
-    *out = rgba;
+    out = std::move(rgba);
     *w = info.width;
     *h = info.height;
 

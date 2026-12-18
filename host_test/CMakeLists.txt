@@ -86,6 +86,7 @@ add_executable(test_topic_alias_map
 )
 target_include_directories(test_topic_alias_map PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/../components/embed_mqtt/include"
+    "${CMAKE_CURRENT_LIST_DIR}/../components/embed/include"
     "${unity_SOURCE_DIR}/src"
 )
 target_link_libraries(test_topic_alias_map PRIVATE unity)

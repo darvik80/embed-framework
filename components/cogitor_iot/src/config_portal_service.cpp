@@ -166,7 +166,7 @@ std::string buildIndexHtml(const char* query)
         "<form method=post action=/save>"
         "<h2>WiFi</h2>"
         "<label>SSID</label><input name=ssid required value=\"";
-    htmlEscape(html, wifi.ssid);
+    htmlEscape(html, wifi.ssid.data());
     html +=
         "\"><label>Password</label><input name=pass type=password placeholder=\"(unchanged if empty)\">"
         "<h2>Cogitor MQTT</h2>"
@@ -192,7 +192,7 @@ std::string buildIndexHtml(const char* query)
         html += "<div class=bak><h2>Backup</h2><p><small>";
         if (bakW.ssid[0]) {
             html += "WiFi ";
-            htmlEscape(html, bakW.ssid);
+            htmlEscape(html, bakW.ssid.data());
             html += " · ";
         }
         if (bakC.product[0] || bakC.device[0]) {
@@ -339,10 +339,10 @@ esp_err_t handleSave(httpd_req_t* req)
         httpd_resp_set_status(req, "400 Bad Request");
         return httpd_resp_sendstr(req, "ssid required");
     }
-    std::strncpy(wifi.ssid, buf, sizeof(wifi.ssid) - 1);
+    std::strncpy(wifi.ssid.data(), buf, wifi.ssid.size() - 1);
 
     if (formGet(body.c_str(), "pass", buf, sizeof(buf)) && buf[0] != '\0') {
-        std::strncpy(wifi.password, buf, sizeof(wifi.password) - 1);
+        std::strncpy(wifi.password.data(), buf, wifi.password.size() - 1);
     }
 
     if (!formGet(body.c_str(), "product", buf, sizeof(buf)) || buf[0] == '\0') {
@@ -397,7 +397,7 @@ esp_err_t handleSave(httpd_req_t* req)
     }
 
     ESP_LOGI(TAG, "saved wifi=%s %s.%s @ %s -> reboot",
-             wifi.ssid, cogitor.product, cogitor.device, cogitor.host);
+             wifi.ssid.data(), cogitor.product, cogitor.device, cogitor.host);
     embed::scheduleReboot(1500);
     return redirectRoot(req, "saved=1");
 }

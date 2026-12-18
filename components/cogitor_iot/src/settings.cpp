@@ -144,8 +144,8 @@ void overlayWifiJson(cJSON* obj, embed::WifiSettings& wifi)
     if (!obj || !cJSON_IsObject(obj)) {
         return;
     }
-    copyJsonString(obj, {"ssid"}, wifi.ssid, sizeof(wifi.ssid));
-    copyJsonString(obj, {"password", "pass"}, wifi.password, sizeof(wifi.password));
+    copyJsonString(obj, {"ssid"}, wifi.ssid.data(), wifi.ssid.size());
+    copyJsonString(obj, {"password", "pass"}, wifi.password.data(), wifi.password.size());
 }
 
 void overlayCogitorJson(cJSON* obj, CogitorSettings& s)
@@ -210,7 +210,7 @@ esp_err_t backupDeviceSettings()
     }
     if (err == ESP_OK) {
         ESP_LOGD(TAG, "backup ssid=%s %s.%s @ %s",
-                 haveW ? w.ssid : "-",
+                 haveW ? w.ssid.data() : "-",
                  haveC ? c.product : "-",
                  haveC ? c.device : "-",
                  haveC ? c.host : "-");
@@ -253,7 +253,7 @@ esp_err_t restoreDeviceSettingsBackup()
     }
     if (err == ESP_OK) {
         ESP_LOGI(TAG, "restore ssid=%s %s.%s @ %s",
-                 haveW ? bakW.ssid : "-",
+                 haveW ? bakW.ssid.data() : "-",
                  haveC ? bakC.product : "-",
                  haveC ? bakC.device : "-",
                  haveC ? bakC.host : "-");
@@ -324,7 +324,7 @@ esp_err_t importCredentialsJson(const char* json)
     }
     if (err == ESP_OK) {
         ESP_LOGI(TAG, "import wifi=%s %s.%s @ %s",
-                 wifi.ssid, cogitor.product, cogitor.device, cogitor.host);
+                 wifi.ssid.data(), cogitor.product, cogitor.device, cogitor.host);
     }
     return err;
 }
@@ -355,8 +355,8 @@ esp_err_t exportCredentialsJson(char* out, size_t outLen, bool includeSecrets)
         cJSON_Delete(root);
         return ESP_ERR_NO_MEM;
     }
-    cJSON_AddStringToObject(w, "ssid", wifi.ssid);
-    cJSON_AddStringToObject(w, "password", includeSecrets ? wifi.password : "");
+    cJSON_AddStringToObject(w, "ssid", wifi.ssid.data());
+    cJSON_AddStringToObject(w, "password", includeSecrets ? wifi.password.data() : "");
     cJSON_AddStringToObject(c, "product", cogitor.product);
     cJSON_AddStringToObject(c, "device", cogitor.device);
     cJSON_AddStringToObject(c, "host", cogitor.host);

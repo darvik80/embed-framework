@@ -9,6 +9,7 @@
 #include "embed/bytes.hpp"
 #include "embed/heap.hpp"
 #include "embed/rtos.hpp"
+#include "embed/sync.hpp"
 #include "embed/message.hpp"
 #include "embed/service.hpp"
 #include "embed/registry.hpp"

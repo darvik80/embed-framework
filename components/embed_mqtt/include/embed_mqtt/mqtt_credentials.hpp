@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <string_view>
 
 namespace embed {
 
@@ -52,6 +53,17 @@ public:
 
     virtual int willQos() const { return 1; }
     virtual bool willRetain() const { return true; }
+
+    [[nodiscard]] std::string_view brokerUriView() const { return viewOf(brokerUri()); }
+    [[nodiscard]] std::string_view clientIdView() const { return viewOf(clientId()); }
+    [[nodiscard]] std::string_view usernameView() const { return viewOf(username()); }
+    [[nodiscard]] std::string_view passwordView() const { return viewOf(password()); }
+
+private:
+    static std::string_view viewOf(const char* s)
+    {
+        return s ? std::string_view{s} : std::string_view{};
+    }
 };
 
 } // namespace embed

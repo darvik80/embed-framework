@@ -1,5 +1,7 @@
 #pragma once
 
+#include "embed/bytes.hpp"
+#include "embed/heap.hpp"
 #include "embed/service.hpp"
 #include "display/gif_animator.hpp"
 
@@ -109,6 +111,8 @@ private:
     void* ioHandle_ = nullptr;      ///< esp_lcd_panel_io_handle_t
     int width_  = 0;
     int height_ = 0;
+    embed::bytes softStore_;        ///< owns softFb_
+    embed::heap::CapsBuf presentStore_; ///< owns presentBuf_ (DMA internal)
     uint16_t* softFb_ = nullptr;    ///< native RGB565 back buffer (PSRAM)
     uint16_t* presentBuf_ = nullptr;///< panel-endian DMA strip (internal RAM)
     mutable SemaphoreHandle_t drawLock_ = nullptr;

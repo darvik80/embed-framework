@@ -4,10 +4,24 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <type_traits>
 #include <utility>
 
 namespace embed {
+
+namespace detail {
+
+inline void unreachable() noexcept
+{
+#if defined(_MSC_VER)
+    __assume(false);
+#else
+    __builtin_unreachable();
+#endif
+}
+
+} // namespace detail
 
 // ── Concept ─────────────────────────────────────────────────────────────
 
@@ -321,7 +335,7 @@ private:
 
     template<std::size_t I, typename T>
     constexpr void construct_at(const T& value) noexcept {
-        __builtin_memcpy(_storage, &value, sizeof(T));
+        std::memcpy(_storage, &value, sizeof(T));
         _index = static_cast<std::uint8_t>(I);
     }
 
@@ -403,7 +417,7 @@ public:
     [[nodiscard]] constexpr bool operator==(const variant& other) const noexcept {
         if (_index != other._index) return false;
         if (valueless_by_exception()) return true;
-        return __builtin_memcmp(_storage, other._storage, detail::max_sizeof<Types...>::value) == 0;
+        return std::memcmp(_storage, other._storage, detail::max_sizeof<Types...>::value) == 0;
     }
 
     [[nodiscard]] constexpr bool operator!=(const variant& other) const noexcept {
@@ -414,22 +428,22 @@ private:
     template<std::size_t I, typename Visitor>
     constexpr decltype(auto) visit_impl(Visitor&& visitor) const {
         if constexpr (I >= sizeof...(Types)) {
-            __builtin_unreachable();
+            detail::unreachable();
         } else {
             if (index() == I) return std::forward<Visitor>(visitor)(get<I>());
             if constexpr (I + 1 < sizeof...(Types)) return visit_impl<I + 1>(std::forward<Visitor>(visitor));
-            else __builtin_unreachable();
+            else detail::unreachable();
         }
     }
 
     template<std::size_t I, typename Visitor>
     constexpr decltype(auto) visit_impl(Visitor&& visitor) {
         if constexpr (I >= sizeof...(Types)) {
-            __builtin_unreachable();
+            detail::unreachable();
         } else {
             if (index() == I) return std::forward<Visitor>(visitor)(get<I>());
             if constexpr (I + 1 < sizeof...(Types)) return visit_impl<I + 1>(std::forward<Visitor>(visitor));
-            else __builtin_unreachable();
+            else detail::unreachable();
         }
     }
 };

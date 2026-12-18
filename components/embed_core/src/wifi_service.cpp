@@ -193,8 +193,8 @@ esp_err_t WifiService::initWifiSdk() {
 
     WifiSettings ws{};
     if (!loadWifiSettings(ws) || ws.ssid[0] == '\0') {
-        std::strncpy(ws.ssid, CONFIG_EMBED_WIFI_SSID, sizeof(ws.ssid) - 1);
-        std::strncpy(ws.password, CONFIG_EMBED_WIFI_PASSWORD, sizeof(ws.password) - 1);
+        std::strncpy(ws.ssid.data(), CONFIG_EMBED_WIFI_SSID, ws.ssid.size() - 1);
+        std::strncpy(ws.password.data(), CONFIG_EMBED_WIFI_PASSWORD, ws.password.size() - 1);
         if (ws.ssid[0] == '\0') {
             ESP_LOGE(TAG, "no ssid");
             return ESP_ERR_INVALID_ARG;
@@ -203,16 +203,16 @@ esp_err_t WifiService::initWifiSdk() {
         if (saveErr != ESP_OK) {
             ESP_LOGW(TAG, "seed persist: %s", esp_err_to_name(saveErr));
         } else {
-            ESP_LOGD(TAG, "seed ssid=%s", ws.ssid);
+            ESP_LOGD(TAG, "seed ssid=%s", ws.ssid.data());
         }
     } else {
-        ESP_LOGD(TAG, "nvs ssid=%s", ws.ssid);
+        ESP_LOGD(TAG, "nvs ssid=%s", ws.ssid.data());
     }
 
     wifi_config_t cfgSta{};
-    std::strncpy(reinterpret_cast<char*>(cfgSta.sta.ssid), ws.ssid,
+    std::strncpy(reinterpret_cast<char*>(cfgSta.sta.ssid), ws.ssid.data(),
                  sizeof(cfgSta.sta.ssid));
-    std::strncpy(reinterpret_cast<char*>(cfgSta.sta.password), ws.password,
+    std::strncpy(reinterpret_cast<char*>(cfgSta.sta.password), ws.password.data(),
                  sizeof(cfgSta.sta.password));
     cfgSta.sta.threshold.authmode =
         ws.password[0] == '\0' ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA_WPA2_PSK;

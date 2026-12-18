@@ -117,11 +117,8 @@ void CameraService::start() {
     ESP_LOGI(TAG, "up");
 
     running_ = true;
-    if (embed::heap::createPreferPsram(
-            captureTaskFunc, "cam_capture", 4096, this, 5, &captureTask_,
-            &captureExtStack_) != pdPASS) {
-        captureTask_ = nullptr;
-        captureExtStack_ = false;
+    captureTask_ = embed::Task::create(captureTaskFunc, "cam_capture", 4096, this, 5);
+    if (!captureTask_) {
         running_ = false;
         ESP_LOGE(TAG, "capture task create failed");
     }
@@ -131,19 +128,13 @@ void CameraService::stop() {
     running_ = false;
     if (captureTask_) {
         for (int i = 0; i < 100; ++i) {
-            const eTaskState st = eTaskGetState(captureTask_);
-            if (st == eDeleted || st == eInvalid) {
+            const eTaskState st = eTaskGetState(captureTask_.get());
+            if (st == eSuspended || st == eDeleted || st == eInvalid) {
                 break;
             }
             vTaskDelay(pdMS_TO_TICKS(20));
         }
-        const eTaskState st = eTaskGetState(captureTask_);
-        if (st != eDeleted && st != eInvalid) {
-            ESP_LOGW(TAG, "capture join timeout — force delete");
-            embed::heap::deleteTask(captureTask_, captureExtStack_);
-        }
-        captureTask_ = nullptr;
-        captureExtStack_ = false;
+        captureTask_.reset();
     }
     esp_camera_deinit();
     ESP_LOGD(TAG, "stop");
@@ -181,10 +172,7 @@ void CameraService::captureTaskFunc(void* arg) {
         vTaskDelay(pdMS_TO_TICKS(CONFIG_EMBED_CAMERA_CAPTURE_INTERVAL_MS));
     }
 
-    const bool ext = self->captureExtStack_;
-    self->captureTask_ = nullptr;
-    self->captureExtStack_ = false;
-    embed::heap::deleteSelf(ext);
+    vTaskSuspend(nullptr);
 }
 
 } // namespace embed

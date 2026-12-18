@@ -91,11 +91,11 @@ void BleBridgeService::handleEvt(const net::NetLink::BleEvt& ev)
 
         if (ev.handle == rt->hSsid && ev.data && ev.data_len > 0) {
             const size_t n = ev.data_len < sizeof rt->ssid - 1 ? ev.data_len : sizeof rt->ssid - 1;
-            std::memcpy(rt->ssid, ev.data, n);
+            std::memcpy(rt->ssid.data(), ev.data, n);
             rt->ssid[n] = '\0';
         } else if (ev.handle == rt->hPass && ev.data) {
             const size_t n = ev.data_len < sizeof rt->pass - 1 ? ev.data_len : sizeof rt->pass - 1;
-            std::memcpy(rt->pass, ev.data, n);
+            std::memcpy(rt->pass.data(), ev.data, n);
             rt->pass[n] = '\0';
         } else if (ev.handle == rt->hApply && ev.data_len > 0 && ev.data[0] != 0) {
             (void)applyWifiCreds();
@@ -106,7 +106,7 @@ void BleBridgeService::handleEvt(const net::NetLink::BleEvt& ev)
                 if (c == '\n') {
                     rt->line[rt->lineLen] = '\0';
                     char out[applet::Console::kReplyCap]{};
-                    (void)applet::Console::instance().execLine(rt->line, out, sizeof out);
+                    (void)applet::Console::instance().execLine(rt->line.data(), out, sizeof out);
                     if (link_ && rt->hTx != 0 && out[0] != '\0') {
                         (void)link_->ble_notify(rt->hTx, reinterpret_cast<const uint8_t*>(out),
                                                 static_cast<uint16_t>(std::strlen(out)));
@@ -136,8 +136,8 @@ esp_err_t BleBridgeService::applyWifiCreds()
         return ESP_ERR_INVALID_ARG;
     }
     WifiSettings ws{};
-    std::strncpy(ws.ssid, rt->ssid, sizeof ws.ssid - 1);
-    std::strncpy(ws.password, rt->pass, sizeof ws.password - 1);
+    std::strncpy(ws.ssid.data(), rt->ssid.data(), ws.ssid.size() - 1);
+    std::strncpy(ws.password.data(), rt->pass.data(), ws.password.size() - 1);
     const esp_err_t err = saveWifiSettings(ws);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "save wifi: %s", esp_err_to_name(err));
@@ -146,8 +146,8 @@ esp_err_t BleBridgeService::applyWifiCreds()
     auto* bridge = ServiceRegistry::instance().getService<WifiBridgeService>();
     auto* nl = bridge ? bridge->netLink() : nullptr;
     if (nl) {
-        const netlink::Status st = nl->wifi_config(ws.ssid, ws.password, true);
-        ESP_LOGI(TAG, "bridge wifi_config status=%d ssid=%s", static_cast<int>(st), ws.ssid);
+        const netlink::Status st = nl->wifi_config(ws.ssid.data(), ws.password.data(), true);
+        ESP_LOGI(TAG, "bridge wifi_config status=%d ssid=%s", static_cast<int>(st), ws.ssid.data());
         return st == netlink::Status::Ok ? ESP_OK : ESP_FAIL;
     }
     return ESP_OK;
@@ -203,9 +203,9 @@ esp_err_t BleBridgeService::buildSampleGatt(net::NetLinkTask& link)
     if (rt.ssid[0] == '\0') {
         WifiSettings ws{};
         if (loadWifiSettings(ws) && ws.ssid[0] != '\0') {
-            std::strncpy(rt.ssid, ws.ssid, sizeof rt.ssid - 1);
-            (void)link.ble_gatt_set_value(rt.hSsid, reinterpret_cast<const uint8_t*>(rt.ssid),
-                                          static_cast<uint16_t>(std::strlen(rt.ssid)));
+            std::strncpy(rt.ssid.data(), ws.ssid.data(), rt.ssid.size() - 1);
+            (void)link.ble_gatt_set_value(rt.hSsid, reinterpret_cast<const uint8_t*>(rt.ssid.data()),
+                                          static_cast<uint16_t>(std::strlen(rt.ssid.data())));
         }
     }
     return ESP_OK;

@@ -1,14 +1,19 @@
 #pragma once
 
+#include "embed/types.hpp"
 #include "esp_err.h"
 
 #include <cstdint>
+#include <string_view>
 
 namespace embed {
 
 struct WifiSettings {
-    char ssid[33]{};
-    char password[65]{};
+    embed::array<char, 33> ssid{};
+    embed::array<char, 65> password{};
+
+    [[nodiscard]] std::string_view ssidView() const { return ssid.data(); }
+    [[nodiscard]] std::string_view passwordView() const { return password.data(); }
 };
 
 [[nodiscard]] bool loadWifiSettings(WifiSettings& out);

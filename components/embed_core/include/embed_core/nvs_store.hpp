@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 namespace embed {
 
@@ -41,6 +42,9 @@ public:
 
     bool getString(const char* key, char* buf, size_t bufLen) const;
     esp_err_t setString(const char* key, const char* value);
+    bool getString(std::string_view key, char* buf, size_t bufLen) const;
+    esp_err_t setString(std::string_view key, std::string_view value);
+    esp_err_t erase(std::string_view key);
 
     bool getU8(const char* key, uint8_t& out) const;
     esp_err_t setU8(const char* key, uint8_t value);

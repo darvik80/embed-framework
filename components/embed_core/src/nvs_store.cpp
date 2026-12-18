@@ -1,9 +1,13 @@
 #include "embed_core/nvs_store.hpp"
+#include "embed/bytes.hpp"
+#include "embed/types.hpp"
 
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "nvs_flash.h"
 #include "sdkconfig.h"
+
+#include <cstring>
 
 namespace embed {
 
@@ -208,6 +212,63 @@ esp_err_t NvsStore::setU16(const char* key, uint16_t value)
         return ESP_ERR_INVALID_STATE;
     }
     return nvs_set_u16(handle_, key, value);
+}
+
+namespace {
+
+bool copyKey(std::string_view key, embed::array<char, 16>& out)
+{
+    if (key.empty() || key.size() >= out.size()) {
+        return false;
+    }
+    std::memcpy(out.data(), key.data(), key.size());
+    out[key.size()] = '\0';
+    return true;
+}
+
+} // namespace
+
+bool NvsStore::getString(std::string_view key, char* buf, size_t bufLen) const
+{
+    embed::array<char, 16> keyz{};
+    if (!copyKey(key, keyz)) {
+        return false;
+    }
+    return getString(keyz.data(), buf, bufLen);
+}
+
+esp_err_t NvsStore::setString(std::string_view key, std::string_view value)
+{
+    embed::array<char, 16> keyz{};
+    if (!copyKey(key, keyz)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (value.size() > 4000) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    // NVS needs a C string. Small values stay on the stack.
+    if (value.size() < 128) {
+        char tmp[128];
+        std::memcpy(tmp, value.data(), value.size());
+        tmp[value.size()] = '\0';
+        return setString(keyz.data(), tmp);
+    }
+    embed::bytes owned = embed::bytes::alloc(value.size() + 1);
+    if (!owned) {
+        return ESP_ERR_NO_MEM;
+    }
+    std::memcpy(owned.data, value.data(), value.size());
+    owned.data[value.size()] = '\0';
+    return setString(keyz.data(), reinterpret_cast<const char*>(owned.data));
+}
+
+esp_err_t NvsStore::erase(std::string_view key)
+{
+    embed::array<char, 16> keyz{};
+    if (!copyKey(key, keyz)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return erase(keyz.data());
 }
 
 esp_err_t NvsStore::erase(const char* key)

@@ -60,8 +60,7 @@ public:
     Signal<CameraFrame> onFrame;
 
 private:
-    TaskHandle_t  captureTask_ = nullptr;
-    bool          captureExtStack_ = false;
+    embed::Task   captureTask_;
     uint32_t      seq_         = 0;
     volatile bool running_     = false;
 

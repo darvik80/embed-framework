@@ -1,14 +1,16 @@
 #pragma once
 
+#include "embed/bytes.hpp"
+
 #include <cstdint>
 #include <cstddef>
+#include <span>
 
 namespace embed::display {
 
-/// Decode PNG from memory buffer to RGBA8888 pixel data.
-/// Caller must free(*out) with free().
+/// Decode PNG to RGBA8888. Empty `out` on failure.
 /// Returns 0 on success, non-zero error code on failure.
-int png_decode_rgba(const uint8_t* data, size_t size,
-                    uint8_t** out, uint32_t* w, uint32_t* h);
+int png_decode_rgba(std::span<const uint8_t> png, embed::bytes& out,
+                    uint32_t* w, uint32_t* h);
 
 } // namespace embed::display

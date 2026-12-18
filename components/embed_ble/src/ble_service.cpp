@@ -9,6 +9,7 @@
 #error "EMBED_BLE_BACKEND_INTERNAL requires CONFIG_BT_NIMBLE_ENABLED=y"
 #endif
 
+#include "embed/types.hpp"
 #include "embed_applet/console.hpp"
 #include "embed_core/device_settings.hpp"
 
@@ -70,9 +71,9 @@ struct BleService::Impl {
     uint16_t hApply = 0;
     uint16_t hRx = 0;
     uint16_t hTx = 0;
-    char ssid[33]{};
-    char pass[65]{};
-    char line[320]{};
+    embed::array<char, 33> ssid{};
+    embed::array<char, 65> pass{};
+    embed::array<char, 320> line{};
     size_t lineLen = 0;
     char name[16] = "embed-ble";
     SemaphoreHandle_t synced = nullptr;
@@ -188,7 +189,7 @@ int BleService::Impl::gattAccess(uint16_t /*conn*/, uint16_t attr,
     switch (ctxt->op) {
     case BLE_GATT_ACCESS_OP_READ_CHR:
         if (attr == self->hSsid) {
-            const int rc = os_mbuf_append(ctxt->om, self->ssid, std::strlen(self->ssid));
+            const int rc = os_mbuf_append(ctxt->om, self->ssid.data(), std::strlen(self->ssid.data()));
             return rc == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
         }
         return BLE_ATT_ERR_UNLIKELY;
@@ -208,11 +209,11 @@ int BleService::Impl::gattAccess(uint16_t /*conn*/, uint16_t attr,
 
         if (attr == self->hSsid && omLen > 0) {
             const size_t n = omLen < sizeof self->ssid - 1 ? omLen : sizeof self->ssid - 1;
-            std::memcpy(self->ssid, buf, n);
+            std::memcpy(self->ssid.data(), buf, n);
             self->ssid[n] = '\0';
         } else if (attr == self->hPass) {
             const size_t n = omLen < sizeof self->pass - 1 ? omLen : sizeof self->pass - 1;
-            std::memcpy(self->pass, buf, n);
+            std::memcpy(self->pass.data(), buf, n);
             self->pass[n] = '\0';
         } else if (attr == self->hApply && omLen > 0 && buf[0] != 0) {
             (void)self->applyWifiCreds();
@@ -235,7 +236,7 @@ void BleService::Impl::onRxBytes(const uint8_t* data, uint16_t len)
         if (c == '\n') {
             line[lineLen] = '\0';
             char out[applet::Console::kReplyCap]{};
-            (void)applet::Console::instance().execLine(line, out, sizeof out);
+            (void)applet::Console::instance().execLine(line.data(), out, sizeof out);
             if (connHandle != BLE_HS_CONN_HANDLE_NONE && hTx != 0 && out[0] != '\0') {
                 struct os_mbuf* om =
                     ble_hs_mbuf_from_flat(out, static_cast<uint16_t>(std::strlen(out)));
@@ -259,8 +260,8 @@ esp_err_t BleService::Impl::applyWifiCreds()
         return ESP_ERR_INVALID_ARG;
     }
     WifiSettings ws{};
-    std::strncpy(ws.ssid, ssid, sizeof ws.ssid - 1);
-    std::strncpy(ws.password, pass, sizeof ws.password - 1);
+    std::strncpy(ws.ssid.data(), ssid.data(), ws.ssid.size() - 1);
+    std::strncpy(ws.password.data(), pass.data(), ws.password.size() - 1);
     const esp_err_t err = saveWifiSettings(ws);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "save wifi: %s", esp_err_to_name(err));
@@ -268,8 +269,8 @@ esp_err_t BleService::Impl::applyWifiCreds()
     }
 
     wifi_config_t cfg{};
-    std::strncpy(reinterpret_cast<char*>(cfg.sta.ssid), ws.ssid, sizeof cfg.sta.ssid - 1);
-    std::strncpy(reinterpret_cast<char*>(cfg.sta.password), ws.password,
+    std::strncpy(reinterpret_cast<char*>(cfg.sta.ssid), ws.ssid.data(), sizeof cfg.sta.ssid - 1);
+    std::strncpy(reinterpret_cast<char*>(cfg.sta.password), ws.password.data(),
                  sizeof cfg.sta.password - 1);
     esp_err_t werr = esp_wifi_set_config(WIFI_IF_STA, &cfg);
     if (werr != ESP_OK) {
@@ -278,7 +279,7 @@ esp_err_t BleService::Impl::applyWifiCreds()
     }
     (void)esp_wifi_disconnect();
     werr = esp_wifi_connect();
-    ESP_LOGI(TAG, "wifi reconnect ssid=%s err=%s", ws.ssid, esp_err_to_name(werr));
+    ESP_LOGI(TAG, "wifi reconnect ssid=%s err=%s", ws.ssid.data(), esp_err_to_name(werr));
     return werr;
 }
 
@@ -423,7 +424,7 @@ esp_err_t BleService::Impl::startHost()
 
     WifiSettings ws{};
     if (loadWifiSettings(ws) && ws.ssid[0] != '\0') {
-        std::strncpy(ssid, ws.ssid, sizeof ssid - 1);
+        std::strncpy(ssid.data(), ws.ssid.data(), ssid.size() - 1);
     }
 
     ble_store_config_init();
@@ -481,7 +482,7 @@ esp_err_t BleService::enable()
 
     WifiSettings ws{};
     if (loadWifiSettings(ws) && ws.ssid[0] != '\0') {
-        std::strncpy(impl_->ssid, ws.ssid, sizeof impl_->ssid - 1);
+        std::strncpy(impl_->ssid.data(), ws.ssid.data(), impl_->ssid.size() - 1);
     }
 
     impl_->wantAdv = true;

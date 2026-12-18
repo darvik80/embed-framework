@@ -2,9 +2,7 @@
 
 #include "embed/embed.hpp"
 
-#include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
-#include "freertos/task.h"
+#include "embed/rtos.hpp"
 
 #include <array>
 #include <cstdint>
@@ -112,10 +110,9 @@ private:
     uint64_t nextObserveMs_ = 0;
     uint64_t observeRetryMs_ = 0;         ///< next retry for missing Observe ACKs
 
-    QueueHandle_t queue_ = nullptr;       ///< telemetry / heartbeat / attrs
-    QueueHandle_t urgentQueue_ = nullptr; ///< RPC responses (drained first)
-    TaskHandle_t task_ = nullptr;
-    bool taskExtStack_ = false;
+    embed::Queue queue_;                  ///< telemetry / heartbeat / attrs
+    embed::Queue urgentQueue_;            ///< RPC responses (drained first)
+    embed::Task task_;
     volatile bool stop_ = false;
     volatile bool running_ = false;       ///< true while the client task is alive
     volatile bool connected_ = false;
@@ -157,7 +154,7 @@ private:
     void refreshRpcObserve(uint64_t now);
     void drainQueue();
     void sendOutgoing(Outgoing* item);
-    void flushQueue(QueueHandle_t q);
+    void flushQueue(embed::Queue& q);
 
     friend struct CoapCallbacks;   ///< libcoap C callbacks, defined in coap_client.cpp
 };
