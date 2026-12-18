@@ -6,6 +6,10 @@
 #include <cstdint>
 #include <cstddef>
 
+#include "esp_lcd_panel_io.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+
 namespace embed::display {
 
 /// SPI LCD display service (GC9A01 / ST7789 via Kconfig).
@@ -84,10 +88,32 @@ private:
                      const uint16_t* native, int stride);
     void fillSoftFb(uint16_t native);
 
+    void lockDraw() const;
+    void unlockDraw() const;
+    static bool onColorDone(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*, void* ctx);
+    static void gifBlit(void* ctx, int x, int y, int w, int h, const uint16_t* native);
+    /// Push a soft-FB rectangle to the panel in one SPI burst and wait until done.
+    void presentRect(int x, int y, int w, int h);
+    void presentAll();
+    bool ensurePresentBuf();
+
+    void fillColourLocked(uint16_t rgb565);
+    void drawTextLocked(int x, int y, const char* text, uint16_t colour);
+    void drawBitmapLocked(int x, int y, int w, int h, const uint16_t* rgb565);
+    bool drawPngLocked(int x, int y, const uint8_t* data, size_t size);
+    bool drawPngScaledLocked(int x, int y, int destW, int destH,
+                             const uint8_t* data, size_t size);
+    void drawRgb565Locked(int x, int y, int w, int h, const uint16_t* rgb565);
+
     void* panelHandle_ = nullptr;   ///< esp_lcd_panel_handle_t
+    void* ioHandle_ = nullptr;      ///< esp_lcd_panel_io_handle_t
     int width_  = 0;
     int height_ = 0;
-    uint16_t* softFb_ = nullptr;    ///< native RGB565 mirror (PSRAM if possible)
+    uint16_t* softFb_ = nullptr;    ///< native RGB565 back buffer (PSRAM)
+    uint16_t* presentBuf_ = nullptr;///< panel-endian DMA strip (internal RAM)
+    mutable SemaphoreHandle_t drawLock_ = nullptr;
+    SemaphoreHandle_t presentDone_ = nullptr;
+    int batch_ = 0;                 ///< >0: compose only, present on batch end
     GifAnimator gifAnim_;
     char currentAsset_[48] = {};    ///< last showAsset() name; skip reload if same
 };

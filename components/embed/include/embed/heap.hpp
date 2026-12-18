@@ -1,6 +1,9 @@
 #pragma once
 
-/// PSRAM-aware alloc / FreeRTOS task helpers for ESP targets.
+/// PSRAM-aware alloc + low-level FreeRTOS create helpers for ESP targets.
+///
+/// Prefer RAII types in `embed/rtos.hpp` (`embed::Queue`, `Task`, `EventGroup`,
+/// `Timer`, `StreamBuffer`) — they own the caps/ext delete flag.
 ///
 /// External RAM is used only when BOTH are true:
 ///   1) Kconfig CONFIG_EMBED_PREFER_PSRAM=y (explicit opt-in)

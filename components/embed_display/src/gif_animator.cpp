@@ -30,12 +30,14 @@ GifAnimator::~GifAnimator() {
 // ── play() ─────────────────────────────────────────────────────────────
 
 bool GifAnimator::play(void* panel, int x, int y,
-                       const uint8_t* data, size_t size)
+                       const uint8_t* data, size_t size,
+                       FrameBlit blit, void* blitCtx)
 {
     // Stop any running animation first
     stop();
 
-    if (!panel || !data || size == 0) return false;
+    if (!data || size == 0) return false;
+    if (!blit && !panel) return false;
 
     // Open the GIF
     GifHandle* g = gif_open(data, size);
@@ -60,6 +62,18 @@ bool GifAnimator::play(void* panel, int x, int y,
     drawY_   = y;
     gif_     = g;
     lineBuf_ = lb;
+    blit_    = blit;
+    blitCtx_ = blitCtx;
+    if (blit_) {
+        frameBuf_ = static_cast<uint16_t*>(embed::heap::mallocPreferPsram(
+            static_cast<size_t>(info.canvas_w) * static_cast<size_t>(info.canvas_h) *
+            sizeof(uint16_t)));
+        if (!frameBuf_) {
+            ESP_LOGE(TAG_GIFA, "frame buffer alloc failed");
+            stop();
+            return false;
+        }
+    }
 
     // Paint first frame NOW so status switch isn't blank/old until task runs.
     auto* lcd = static_cast<esp_lcd_panel_handle_t>(panel_);
@@ -67,28 +81,32 @@ bool GifAnimator::play(void* panel, int x, int y,
         const int cw = info.canvas_w;
         const int ch = info.canvas_h;
         const uint8_t* canvas = gif_canvas(g);
-        for (int row = 0; row < ch; ++row) {
-            const uint8_t* src = canvas + row * cw * 3;
-            for (int col = 0; col < cw; ++col) {
-                lb[col] = to_rgb565(src[col * 3], src[col * 3 + 1],
-                                    src[col * 3 + 2]);
+        if (blit_ && frameBuf_) {
+            for (int i = 0; i < cw * ch; ++i) {
+                frameBuf_[i] = to_rgb565(canvas[i * 3], canvas[i * 3 + 1],
+                                         canvas[i * 3 + 2]);
             }
-            const int ly = y + row;
-            esp_lcd_panel_draw_bitmap(lcd, x, ly, x + cw, ly + 1, lb);
+            blit_(blitCtx_, x, y, cw, ch, frameBuf_);
+        } else {
+            for (int row = 0; row < ch; ++row) {
+                const uint8_t* src = canvas + row * cw * 3;
+                for (int col = 0; col < cw; ++col) {
+                    lb[col] = to_rgb565(src[col * 3], src[col * 3 + 1],
+                                        src[col * 3 + 2]);
+                }
+                const int ly = y + row;
+                esp_lcd_panel_draw_bitmap(lcd, x, ly, x + cw, ly + 1, lb);
+            }
         }
     }
 
     running_ = true;
 
     // 8 KB stack — prefer PSRAM (internal DRAM near empty on face boards).
-    BaseType_t ret = embed::heap::createPinnedPreferPsram(
-        animTaskEntry, "gif_anim", 8192, this, 5, &taskHandle_, 1,
-        &taskExtStack_);
-
-    if (ret != pdPASS) {
+    animTask_ = embed::Task::createPinned(animTaskEntry, "gif_anim", 8192, this, 5, 1);
+    if (!animTask_) {
         ESP_LOGE(TAG_GIFA, "task create failed");
         running_ = false;
-        taskExtStack_ = false;
         gif_close(g);
         heap_caps_free(lb);
         gif_ = nullptr;
@@ -98,29 +116,29 @@ bool GifAnimator::play(void* panel, int x, int y,
 
     ESP_LOGI(TAG_GIFA, "GIF playback started: %ux%u at (%d,%d) stack=%s",
              info.canvas_w, info.canvas_h, x, y,
-             taskExtStack_ ? "PSRAM" : "DRAM");
+             animTask_.usesPsramStack() ? "PSRAM" : "DRAM");
     return true;
 }
 
 // ── stop() ─────────────────────────────────────────────────────────────
 
 void GifAnimator::stop() {
-    if (!running_ && !taskHandle_ && !gif_) return;
+    if (!running_ && !animTask_ && !gif_) return;
 
     running_ = false;
 
-    if (taskHandle_) {
-        // Wait for anim task to exit cleanly (clears taskHandle_ itself).
-        for (int i = 0; i < 30 && taskHandle_; ++i) {
+    if (animTask_) {
+        // Wait for anim task to exit cleanly (clears handle via suicide).
+        for (int i = 0; i < 30 && animTask_; ++i) {
             vTaskDelay(pdMS_TO_TICKS(10));
         }
-        if (taskHandle_) {
-            eTaskState state = eTaskGetState(taskHandle_);
+        if (animTask_) {
+            eTaskState state = eTaskGetState(animTask_.get());
             if (state != eDeleted) {
-                embed::heap::deleteTask(taskHandle_, taskExtStack_);
+                animTask_.reset();
+            } else {
+                (void)animTask_.release();
             }
-            taskHandle_ = nullptr;
-            taskExtStack_ = false;
         }
     }
 
@@ -132,6 +150,12 @@ void GifAnimator::stop() {
         heap_caps_free(lineBuf_);
         lineBuf_ = nullptr;
     }
+    if (frameBuf_) {
+        heap_caps_free(frameBuf_);
+        frameBuf_ = nullptr;
+    }
+    blit_ = nullptr;
+    blitCtx_ = nullptr;
 
     ESP_LOGI(TAG_GIFA, "GIF playback stopped");
 }
@@ -140,11 +164,8 @@ void GifAnimator::stop() {
 
 void GifAnimator::animTaskEntry(void* arg) {
     auto* self = static_cast<GifAnimator*>(arg);
-    const bool ext = self->taskExtStack_;
     self->animTask();
-    self->taskHandle_ = nullptr;
-    self->taskExtStack_ = false;
-    embed::heap::deleteSelf(ext);
+    self->animTask_.suicide();
 }
 
 // ── Animation loop ─────────────────────────────────────────────────────
@@ -171,19 +192,30 @@ void GifAnimator::animTask() {
         const auto& fr = gif_frame(gif_);
         const uint8_t* canvas = gif_canvas(gif_);
 
-        // Draw canvas to LCD line-by-line
-        for (int row = 0; row < ch && running_; ++row) {
-            const uint8_t* src = canvas + row * cw * 3;
-            for (int col = 0; col < cw; ++col) {
-                lineBuf_[col] = to_rgb565(src[col * 3],
-                                           src[col * 3 + 1],
-                                           src[col * 3 + 2]);
+        if (blit_ && frameBuf_) {
+            for (int i = 0; i < cw * ch && running_; ++i) {
+                frameBuf_[i] = to_rgb565(canvas[i * 3],
+                                          canvas[i * 3 + 1],
+                                          canvas[i * 3 + 2]);
             }
-            int ly = drawY_ + row;
-            esp_lcd_panel_draw_bitmap(panel,
-                                      drawX_, ly,
-                                      drawX_ + cw, ly + 1,
-                                      lineBuf_);
+            if (running_) {
+                blit_(blitCtx_, drawX_, drawY_, cw, ch, frameBuf_);
+            }
+        } else {
+            // Fallback: line-by-line when no frame sink is wired.
+            for (int row = 0; row < ch && running_; ++row) {
+                const uint8_t* src = canvas + row * cw * 3;
+                for (int col = 0; col < cw; ++col) {
+                    lineBuf_[col] = to_rgb565(src[col * 3],
+                                               src[col * 3 + 1],
+                                               src[col * 3 + 2]);
+                }
+                int ly = drawY_ + row;
+                esp_lcd_panel_draw_bitmap(panel,
+                                          drawX_, ly,
+                                          drawX_ + cw, ly + 1,
+                                          lineBuf_);
+            }
         }
 
         // Wait for frame delay (convert centiseconds → ticks)

@@ -2,8 +2,8 @@
 
 #include <cstdint>
 #include <cstddef>
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
+
+#include "embed/rtos.hpp"
 
 namespace embed::display {
 
@@ -25,8 +25,13 @@ public:
     /// Stops any previously running animation.
     /// @param panel  esp_lcd_panel_handle_t (void* to hide the type)
     /// @param x, y   top-left position on the LCD
+    /// @param blit   optional full-frame sink (native RGB565). When set,
+    ///               the animator does not touch the panel directly.
+    using FrameBlit = void (*)(void* ctx, int x, int y, int w, int h,
+                               const uint16_t* nativeRgb565);
     bool play(void* panel, int x, int y,
-              const uint8_t* data, size_t size);
+              const uint8_t* data, size_t size,
+              FrameBlit blit = nullptr, void* blitCtx = nullptr);
 
     /// Stop current animation and free resources.
     void stop();
@@ -40,10 +45,12 @@ private:
     void*       panel_       = nullptr;
     int         drawX_       = 0;
     int         drawY_       = 0;
-    TaskHandle_t taskHandle_ = nullptr;
-    bool        taskExtStack_ = false;  ///< stack in PSRAM (WithCaps)
+    embed::Task animTask_;
     GifHandle*  gif_         = nullptr;
     uint16_t*   lineBuf_     = nullptr;   ///< DMA-capable RGB565 line buffer
+    uint16_t*   frameBuf_    = nullptr;   ///< full native RGB565 frame for blit
+    FrameBlit   blit_        = nullptr;
+    void*       blitCtx_     = nullptr;
     volatile bool running_   = false;
 };
 

@@ -11,7 +11,9 @@
 #include "driver/spi_master.h"
 #include "driver/gpio.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
 
@@ -228,6 +230,7 @@ namespace embed::display
             spi_bus_free(SPI3_HOST);
             return false;
         }
+        ioHandle_ = ioHandle;
 
         esp_lcd_panel_handle_t panelHandle = nullptr;
         esp_lcd_panel_dev_config_t panelCfg{};
@@ -376,10 +379,125 @@ namespace embed::display
         }
     }
 
+    bool DisplayService::onColorDone(esp_lcd_panel_io_handle_t,
+                                     esp_lcd_panel_io_event_data_t*,
+                                     void* ctx)
+    {
+        auto* self = static_cast<DisplayService*>(ctx);
+        if (!self || !self->presentDone_) {
+            return false;
+        }
+        if (xPortInIsrContext()) {
+            BaseType_t woken = pdFALSE;
+            xSemaphoreGiveFromISR(self->presentDone_, &woken);
+            return woken == pdTRUE;
+        }
+        xSemaphoreGive(self->presentDone_);
+        return false;
+    }
+
+    void DisplayService::gifBlit(void* ctx, int x, int y, int w, int h,
+                                 const uint16_t* native)
+    {
+        auto* self = static_cast<DisplayService*>(ctx);
+        if (self && native) {
+            self->drawRgb565(x, y, w, h, native);
+        }
+    }
+
+    void DisplayService::lockDraw() const
+    {
+        if (drawLock_) {
+            xSemaphoreTakeRecursive(drawLock_, portMAX_DELAY);
+        }
+    }
+
+    void DisplayService::unlockDraw() const
+    {
+        if (drawLock_) {
+            xSemaphoreGiveRecursive(drawLock_);
+        }
+    }
+
+    bool DisplayService::ensurePresentBuf()
+    {
+        if (presentBuf_) {
+            return true;
+        }
+        // SPI DMA wants internal RAM. A full 240x240 frame often does not fit;
+        // an 8-line strip does, and the panel is updated strip by strip.
+        constexpr int kStripLines = 8;
+        const size_t stripBytes =
+            static_cast<size_t>(width_) * static_cast<size_t>(kStripLines) *
+            sizeof(uint16_t);
+        presentBuf_ = static_cast<uint16_t*>(
+            heap_caps_malloc(stripBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+        if (!presentBuf_) {
+            ESP_LOGW(TAG, "present strip OOM — panel stays line-drawn");
+            return false;
+        }
+        ESP_LOGI(TAG, "present strip %u B", static_cast<unsigned>(stripBytes));
+        return true;
+    }
+
+    void DisplayService::presentRect(int x, int y, int w, int h)
+    {
+        if (!panelHandle_ || !softFb_ || w <= 0 || h <= 0) {
+            return;
+        }
+        int x1 = x, y1 = y, x2 = x + w, y2 = y + h;
+        if (x1 < 0) x1 = 0;
+        if (y1 < 0) y1 = 0;
+        if (x2 > width_) x2 = width_;
+        if (y2 > height_) y2 = height_;
+        if (x1 >= x2 || y1 >= y2) {
+            return;
+        }
+        if (!ensurePresentBuf()) {
+            return;
+        }
+
+        const int cols = x2 - x1;
+        constexpr int kStripLines = 8;
+        auto* panel = static_cast<esp_lcd_panel_handle_t>(panelHandle_);
+        for (int y = y1; y < y2; y += kStripLines) {
+            const int rows = (y + kStripLines <= y2) ? kStripLines : (y2 - y);
+            for (int row = 0; row < rows; ++row) {
+                const uint16_t* src = softFb_ + (y + row) * width_ + x1;
+                uint16_t* dst = presentBuf_ + row * cols;
+                for (int col = 0; col < cols; ++col) {
+                    dst[col] = panel565(src[col]);
+                }
+            }
+            if (presentDone_) {
+                xSemaphoreTake(presentDone_, 0);
+            }
+            const esp_err_t err =
+                esp_lcd_panel_draw_bitmap(panel, x1, y, x2, y + rows, presentBuf_);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "present draw failed: %s", esp_err_to_name(err));
+                return;
+            }
+            if (presentDone_) {
+                if (xSemaphoreTake(presentDone_, pdMS_TO_TICKS(200)) != pdTRUE) {
+                    ESP_LOGW(TAG, "present timeout");
+                    return;
+                }
+            }
+        }
+    }
+
+    void DisplayService::presentAll()
+    {
+        presentRect(0, 0, width_, height_);
+    }
+
     bool DisplayService::readRgb565(int x, int y, int w, int h,
                                     uint16_t* out) const
     {
+        lockDraw();
         if (!softFb_ || !out || w <= 0 || h <= 0) {
+            unlockDraw();
             return false;
         }
         int x1 = x, y1 = y, x2 = x + w, y2 = y + h;
@@ -388,10 +506,12 @@ namespace embed::display
         if (x2 > width_) x2 = width_;
         if (y2 > height_) y2 = height_;
         if (x1 >= x2 || y1 >= y2) {
+            unlockDraw();
             return false;
         }
         // Caller expects full w*h; only exact match after clip supported.
         if (x1 != x || y1 != y || (x2 - x1) != w || (y2 - y1) != h) {
+            unlockDraw();
             return false;
         }
         for (int row = 0; row < h; ++row) {
@@ -401,6 +521,7 @@ namespace embed::display
                 dst[col] = src[col];
             }
         }
+        unlockDraw();
         return true;
     }
 
@@ -408,31 +529,72 @@ namespace embed::display
 
     void DisplayService::fillColour(uint16_t c)
     {
-        if (!panelHandle_) return;
-        auto* panel = static_cast<esp_lcd_panel_handle_t>(panelHandle_);
+        lockDraw();
+        fillColourLocked(c);
+        if (batch_ == 0) {
+            presentAll();
+        }
+        unlockDraw();
+    }
 
-        // Fill one row at a time to keep buffer small
+    void DisplayService::fillColourLocked(uint16_t c)
+    {
+        if (!panelHandle_) return;
+        if (softFb_) {
+            fillSoftFb(c);
+            return;
+        }
+        auto* panel = static_cast<esp_lcd_panel_handle_t>(panelHandle_);
         uint16_t* line = static_cast<uint16_t*>(heap_caps_malloc(
             width_ * sizeof(uint16_t), MALLOC_CAP_DMA));
         if (!line) return;
-
         const uint16_t px = panel565(c);
         for (int i = 0; i < width_; ++i) line[i] = px;
-
-        for (int y = 0; y < height_; ++y)
-        {
-            esp_lcd_panel_draw_bitmap(panel, 0, y, width_, y + 1,
-                                      line);
+        for (int y = 0; y < height_; ++y) {
+            esp_lcd_panel_draw_bitmap(panel, 0, y, width_, y + 1, line);
         }
         heap_caps_free(line);
-        fillSoftFb(c);
     }
 
     // ── Draw text (8×8 bitmap font) ────────────────────────────────────────
 
     void DisplayService::drawText(int x, int y, const char* text, uint16_t colour)
     {
+        lockDraw();
+        drawTextLocked(x, y, text, colour);
+        if (batch_ == 0) {
+            presentAll();
+        }
+        unlockDraw();
+    }
+
+    void DisplayService::drawTextLocked(int x, int y, const char* text, uint16_t colour)
+    {
         if (!panelHandle_ || !text) return;
+        if (softFb_) {
+            int cx = x;
+            for (const char* p = text; *p; ++p) {
+                if (*p == '\n') {
+                    cx = x;
+                    y += 8;
+                    continue;
+                }
+                int idx = static_cast<uint8_t>(*p) - 32;
+                if (idx < 0 || idx >= 96) idx = 0;
+                for (int row = 0; row < 8; ++row) {
+                    const int ly = y + row;
+                    if (ly < 0 || ly >= height_) continue;
+                    for (int col = 0; col < 8; ++col) {
+                        const int lx = cx + col;
+                        if (lx < 0 || lx >= width_) continue;
+                        const bool on = (kFont8x8[idx][row] >> (7 - col)) & 1;
+                        softFb_[ly * width_ + lx] = on ? colour : 0;
+                    }
+                }
+                cx += 8;
+            }
+            return;
+        }
         auto* panel = static_cast<esp_lcd_panel_handle_t>(panelHandle_);
 
         int cx = x;
@@ -476,7 +638,22 @@ namespace embed::display
     void DisplayService::drawBitmap(int x, int y, int w, int h,
                                     const uint16_t* rgb565)
     {
+        lockDraw();
+        drawBitmapLocked(x, y, w, h, rgb565);
+        if (batch_ == 0) {
+            presentRect(x, y, w, h);
+        }
+        unlockDraw();
+    }
+
+    void DisplayService::drawBitmapLocked(int x, int y, int w, int h,
+                                          const uint16_t* rgb565)
+    {
         if (!panelHandle_ || !rgb565) return;
+        if (softFb_) {
+            stampSoftFb(x, y, w, h, rgb565, w);
+            return;
+        }
         auto* panel = static_cast<esp_lcd_panel_handle_t>(panelHandle_);
 
         // Clip to screen bounds
@@ -506,6 +683,18 @@ namespace embed::display
 
     bool DisplayService::drawPng(int x, int y,
                                   const uint8_t* data, size_t size)
+    {
+        lockDraw();
+        const bool ok = drawPngLocked(x, y, data, size);
+        if (ok && batch_ == 0) {
+            presentAll();
+        }
+        unlockDraw();
+        return ok;
+    }
+
+    bool DisplayService::drawPngLocked(int x, int y,
+                                       const uint8_t* data, size_t size)
     {
         if (!panelHandle_ || !data || size == 0) return false;
         auto* panel = static_cast<esp_lcd_panel_handle_t>(panelHandle_);
@@ -561,8 +750,15 @@ namespace embed::display
             if (lx < 0) lx = 0;
             if (lx < x2)
             {
-                esp_lcd_panel_draw_bitmap(panel, lx, ly, x2, ly + 1,
-                                          line + (lx - x));
+                if (softFb_) {
+                    for (int col = lx; col < x2; ++col) {
+                        softFb_[ly * width_ + col] =
+                            panel565(line[col - x]);
+                    }
+                } else {
+                    esp_lcd_panel_draw_bitmap(panel, lx, ly, x2, ly + 1,
+                                              line + (lx - x));
+                }
             }
         }
 
@@ -575,6 +771,18 @@ namespace embed::display
 
     bool DisplayService::drawPngScaled(int x, int y, int destW, int destH,
                                        const uint8_t* data, size_t size)
+    {
+        lockDraw();
+        const bool ok = drawPngScaledLocked(x, y, destW, destH, data, size);
+        if (ok && batch_ == 0) {
+            presentAll();
+        }
+        unlockDraw();
+        return ok;
+    }
+
+    bool DisplayService::drawPngScaledLocked(int x, int y, int destW, int destH,
+                                             const uint8_t* data, size_t size)
     {
         if (!panelHandle_ || !data || size == 0) return false;
         auto* panel = static_cast<esp_lcd_panel_handle_t>(panelHandle_);
@@ -690,9 +898,12 @@ namespace embed::display
             if (lx < 0) lx = 0;
             if (lx < x2)
             {
-                esp_lcd_panel_draw_bitmap(panel, lx, ly, x2, ly + 1,
-                                          line + (lx - ox));
-                stampSoftFb(lx, ly, x2 - lx, 1, nativeLine + (lx - ox), dw);
+                if (softFb_) {
+                    stampSoftFb(lx, ly, x2 - lx, 1, nativeLine + (lx - ox), dw);
+                } else {
+                    esp_lcd_panel_draw_bitmap(panel, lx, ly, x2, ly + 1,
+                                              line + (lx - ox));
+                }
             }
         }
 
@@ -707,7 +918,22 @@ namespace embed::display
     void DisplayService::drawRgb565(int x, int y, int w, int h,
                                     const uint16_t* rgb565)
     {
+        lockDraw();
+        drawRgb565Locked(x, y, w, h, rgb565);
+        if (batch_ == 0) {
+            presentRect(x, y, w, h);
+        }
+        unlockDraw();
+    }
+
+    void DisplayService::drawRgb565Locked(int x, int y, int w, int h,
+                                          const uint16_t* rgb565)
+    {
         if (!panelHandle_ || !rgb565) return;
+        if (softFb_) {
+            stampSoftFb(x, y, w, h, rgb565, w);
+            return;
+        }
         auto* panel = static_cast<esp_lcd_panel_handle_t>(panelHandle_);
 
         // Clip to screen bounds
@@ -742,7 +968,8 @@ namespace embed::display
                                   const uint8_t* data, size_t size)
     {
         if (!panelHandle_) return false;
-        return gifAnim_.play(panelHandle_, x, y, data, size);
+        return gifAnim_.play(panelHandle_, x, y, data, size,
+                             &DisplayService::gifBlit, this);
     }
 
     void DisplayService::stopGif()
@@ -773,12 +1000,18 @@ namespace embed::display
         snprintf(buf, sizeof(buf), "%s.png", name);
         if (const ImageAsset* img = findImage(buf))
         {
-            fillColour(rgb565(255, 255, 255));
-            const bool ok = drawPngScaled(0, 0, width_, height_,
-                                          img->data, img->size);
+            // Compose off-screen, then one panel present. No white wipe.
+            lockDraw();
+            batch_++;
+            fillColourLocked(rgb565(255, 255, 255));
+            const bool ok = drawPngScaledLocked(0, 0, width_, height_,
+                                                img->data, img->size);
+            batch_--;
             if (ok) {
+                presentAll();
                 std::snprintf(currentAsset_, sizeof(currentAsset_), "%s", name);
             }
+            unlockDraw();
             return ok;
         }
 
@@ -809,9 +1042,21 @@ namespace embed::display
             return;
         }
         ensureSoftFb();
+        drawLock_ = xSemaphoreCreateRecursiveMutex();
+        presentDone_ = xSemaphoreCreateBinary();
+        if (ioHandle_ && presentDone_) {
+            const esp_lcd_panel_io_callbacks_t cbs = {
+                .on_color_trans_done = &DisplayService::onColorDone,
+            };
+            esp_lcd_panel_io_register_event_callbacks(
+                static_cast<esp_lcd_panel_io_handle_t>(ioHandle_), &cbs, this);
+        }
+        ensurePresentBuf();
         // Panel cleared in initPanel; soft FB starts black to match.
-        ESP_LOGI(TAG, "display started — %dx%d softFb=%s", width_, height_,
-                 softFb_ ? "yes" : "no");
+        ESP_LOGI(TAG, "display started — %dx%d softFb=%s present=%s",
+                 width_, height_,
+                 softFb_ ? "yes" : "no",
+                 presentBuf_ ? "yes" : "no");
     }
 
     void DisplayService::stop()
@@ -837,6 +1082,19 @@ namespace embed::display
         {
             heap_caps_free(softFb_);
             softFb_ = nullptr;
+        }
+        if (presentBuf_)
+        {
+            heap_caps_free(presentBuf_);
+            presentBuf_ = nullptr;
+        }
+        if (drawLock_) {
+            vSemaphoreDelete(drawLock_);
+            drawLock_ = nullptr;
+        }
+        if (presentDone_) {
+            vSemaphoreDelete(presentDone_);
+            presentDone_ = nullptr;
         }
     }
 } // namespace embed::display
