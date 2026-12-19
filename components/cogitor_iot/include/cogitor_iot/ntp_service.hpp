@@ -39,7 +39,7 @@ public:
 
 private:
     IotService* iot_ = nullptr;
-    esp_timer_handle_t resyncTimer_ = nullptr;
+    embed::EspTimer resyncTimer_;
     std::string pendingRequestId_;
     int64_t offsetMs_ = 0;
     bool synced_ = false;

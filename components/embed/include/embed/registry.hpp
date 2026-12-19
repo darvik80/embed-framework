@@ -9,8 +9,7 @@
 #include <type_traits>
 
 #if EMBED_THREAD_SAFE
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
+#include "embed/rtos.hpp"
 #endif
 
 namespace embed {
@@ -136,7 +135,7 @@ private:
     std::array<Entry, EMBED_MAX_SERVICES> services_{};
 
 #if EMBED_THREAD_SAFE
-    mutable SemaphoreHandle_t mutex_ = nullptr;
+    mutable RecursiveMutex mutex_;
     void lock() const;
     void unlock() const;
 #else

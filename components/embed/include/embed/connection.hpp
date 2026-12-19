@@ -5,8 +5,7 @@
 #include <array>
 
 #if EMBED_THREAD_SAFE
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
+#include "embed/rtos.hpp"
 #endif
 
 namespace embed {
@@ -79,7 +78,7 @@ private:
     std::array<Entry, EMBED_MAX_CONNECTIONS> entries_{};
 
 #if EMBED_THREAD_SAFE
-    mutable SemaphoreHandle_t mutex_ = nullptr;
+    mutable Mutex mutex_;
     void lock() const;
     void unlock() const;
 #endif

@@ -222,7 +222,7 @@ void GarlandService::reschedule()
     if (!timer_) {
         return;
     }
-    esp_timer_stop(timer_);
+    timer_.stop();
     int ms = cfg_.intervalMs;
     if (ms < 80) {
         ms = 80;
@@ -236,7 +236,7 @@ void GarlandService::reschedule()
         // Static: still wake occasionally for schedule.
         ms = 15000;
     }
-    esp_timer_start_periodic(timer_, static_cast<uint64_t>(ms) * 1000ull);
+    (void)timer_.startPeriodic(static_cast<uint64_t>(ms) * 1000ull);
 }
 
 void GarlandService::onTick(void* arg)
@@ -266,7 +266,7 @@ esp_err_t GarlandService::enable()
             .name = "garland",
             .skip_unhandled_events = true,
         };
-        if (esp_timer_create(&args, &timer_) != ESP_OK) {
+        if (!timer_.create(args)) {
             std::snprintf(fail_, sizeof(fail_), "timer create failed");
             return ESP_FAIL;
         }
@@ -279,9 +279,7 @@ esp_err_t GarlandService::enable()
 
 void GarlandService::disable()
 {
-    if (timer_) {
-        esp_timer_stop(timer_);
-    }
+    timer_.stop();
     // Leave strips attached under led capability ownership; clear pixels.
     if (auto* strip = ServiceRegistry::instance().getService<LedStripService>()) {
         for (uint8_t i = 0; i < cfg_.stripCount; ++i) {

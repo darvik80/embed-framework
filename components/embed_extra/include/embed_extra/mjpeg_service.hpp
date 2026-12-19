@@ -3,8 +3,6 @@
 #include "embed/embed.hpp"
 #include "embed_extra/camera_service.hpp"
 #include "embed_http_server/http_server.hpp"
-#include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
 
 namespace embed {
 
@@ -34,7 +32,7 @@ public:
 
 private:
     HttpServer            http_;
-    QueueHandle_t         queue_     = nullptr;
+    Queue                 queue_;
     Slot<CameraFrame>     frameSlot_;
 
     static void      onFrameReceived(const CameraFrame& msg, void* ctx);

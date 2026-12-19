@@ -1,6 +1,7 @@
 #include "embed_core/firmware_slot.hpp"
 #include "embed_core/device_settings.hpp"
 #include "embed_core/nvs_store.hpp"
+#include "embed/sync.hpp"
 
 #include "esp_app_desc.h"
 #include "esp_attr.h"
@@ -29,7 +30,7 @@ struct CrashRtc {
 };
 
 RTC_NOINIT_ATTR static CrashRtc s_crashRtc{};
-static esp_timer_handle_t s_crashClearTimer = nullptr;
+static EspTimer s_crashClearTimer;
 
 static bool isCrashReset(esp_reset_reason_t r)
 {
@@ -104,10 +105,7 @@ static void clearCrashCounterTimer(void* /*arg*/)
         saveCounters(runningVersion(), pending, 0);
     }
     zeroRtcCrash();
-    if (s_crashClearTimer) {
-        esp_timer_delete(s_crashClearTimer);
-        s_crashClearTimer = nullptr;
-    }
+    s_crashClearTimer.reset();
 }
 
 static void armCrashClearTimer()
@@ -122,8 +120,8 @@ static void armCrashClearTimer()
         .name = "fw_crash_clr",
         .skip_unhandled_events = true
     };
-    if (esp_timer_create(&args, &s_crashClearTimer) == ESP_OK) {
-        esp_timer_start_once(s_crashClearTimer, kCrashClearUs);
+    if (s_crashClearTimer.create(args)) {
+        (void)s_crashClearTimer.startOnce(kCrashClearUs);
     }
 }
 

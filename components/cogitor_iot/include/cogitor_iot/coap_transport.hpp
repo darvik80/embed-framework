@@ -4,8 +4,7 @@
 #include "cogitor_iot/credentials.hpp"
 
 #include "embed_coap/coap_client.hpp"
-
-#include "esp_timer.h"
+#include "embed/sync.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -45,7 +44,7 @@ public:
 private:
     const CogitorCredentials* credentials_;
     std::unique_ptr<embed::coap::Client> client_;
-    esp_timer_handle_t heartbeatTimer_ = nullptr;
+    embed::EspTimer heartbeatTimer_;
     uint32_t heartbeatSeq_ = 0;
 
     embed::Slot<embed::coap::StateChanged> stateSlot_{onClientState, this};

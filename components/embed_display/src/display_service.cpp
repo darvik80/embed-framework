@@ -392,11 +392,9 @@ namespace embed::display
             return false;
         }
         if (xPortInIsrContext()) {
-            BaseType_t woken = pdFALSE;
-            xSemaphoreGiveFromISR(self->presentDone_, &woken);
-            return woken == pdTRUE;
+            return self->presentDone_.giveFromIsr();
         }
-        xSemaphoreGive(self->presentDone_);
+        self->presentDone_.give();
         return false;
     }
 
@@ -411,16 +409,12 @@ namespace embed::display
 
     void DisplayService::lockDraw() const
     {
-        if (drawLock_) {
-            xSemaphoreTakeRecursive(drawLock_, portMAX_DELAY);
-        }
+        drawLock_.lock();
     }
 
     void DisplayService::unlockDraw() const
     {
-        if (drawLock_) {
-            xSemaphoreGiveRecursive(drawLock_);
-        }
+        drawLock_.unlock();
     }
 
     bool DisplayService::ensurePresentBuf()
@@ -475,7 +469,7 @@ namespace embed::display
                 }
             }
             if (presentDone_) {
-                xSemaphoreTake(presentDone_, 0);
+                (void)presentDone_.take(0);
             }
             const esp_err_t err =
                 esp_lcd_panel_draw_bitmap(panel, x1, y, x2, y + rows, presentBuf_);
@@ -484,7 +478,7 @@ namespace embed::display
                 return;
             }
             if (presentDone_) {
-                if (xSemaphoreTake(presentDone_, pdMS_TO_TICKS(200)) != pdTRUE) {
+                if (!presentDone_.take(pdMS_TO_TICKS(200))) {
                     ESP_LOGW(TAG, "present timeout");
                     return;
                 }
@@ -1035,8 +1029,8 @@ namespace embed::display
             return;
         }
         ensureSoftFb();
-        drawLock_ = xSemaphoreCreateRecursiveMutex();
-        presentDone_ = xSemaphoreCreateBinary();
+        (void)drawLock_.create();
+        (void)presentDone_.create();
         if (ioHandle_ && presentDone_) {
             const esp_lcd_panel_io_callbacks_t cbs = {
                 .on_color_trans_done = &DisplayService::onColorDone,
@@ -1075,13 +1069,7 @@ namespace embed::display
         softFb_ = nullptr;
         presentStore_.reset();
         presentBuf_ = nullptr;
-        if (drawLock_) {
-            vSemaphoreDelete(drawLock_);
-            drawLock_ = nullptr;
-        }
-        if (presentDone_) {
-            vSemaphoreDelete(presentDone_);
-            presentDone_ = nullptr;
-        }
+        drawLock_.reset();
+        presentDone_.reset();
     }
 } // namespace embed::display

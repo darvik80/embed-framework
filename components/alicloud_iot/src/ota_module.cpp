@@ -45,6 +45,11 @@ OtaModule::OtaModule(embed::MqttService& mqtt,
 OtaModule::~OtaModule()
 {
     unsubscribeTopics();
+    if (!otaInProgress_.load()) {
+        otaTask_.reset();
+    } else {
+        (void)otaTask_.release();
+    }
 }
 
 void OtaModule::setFirmwareCallback(OtaFirmwareCallback cb)
@@ -283,9 +288,10 @@ void OtaModule::scheduleOtaUpdate(OtaFirmwareInfo firmware)
         new OtaFirmwareInfo(std::move(firmware)),
     };
 
-    BaseType_t ok = xTaskCreate(otaTaskFunc, "ota_update", OTA_TASK_STACK,
-                                arg, OTA_TASK_PRIO, nullptr);
-    if (ok != pdPASS) {
+    otaTask_.reset();
+    otaTask_ = embed::Task::create(otaTaskFunc, "ota_update", OTA_TASK_STACK,
+                                   arg, OTA_TASK_PRIO);
+    if (!otaTask_) {
         ESP_LOGE(TAG, "Failed to create OTA task");
         delete arg->firmware;
         delete arg;
@@ -302,11 +308,11 @@ void OtaModule::otaTaskFunc(void* raw)
     OtaFirmwareInfo* firmware = arg->firmware;
     delete arg;
 
-    // Do not use RAII across vTaskDelete — it does not run C++ destructors.
+    // Owner deletes the parked task. Do not self-delete: embed::Task owns the handle.
     self->performOtaUpdate(*firmware);
     delete firmware;
     self->otaInProgress_.store(false);
-    vTaskDelete(nullptr);
+    vTaskSuspend(nullptr);
 }
 
 void OtaModule::performOtaUpdate(const OtaFirmwareInfo& firmware)

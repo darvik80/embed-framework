@@ -3,6 +3,8 @@
 #include "embed/heap.hpp"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "sdkconfig.h"
 
 #include <cstdio>
@@ -19,13 +21,16 @@ static constexpr UBaseType_t kQueueDepth = 2;
 
 namespace embed {
 
+static_assert(sizeof(OssUploadService) <= EMBED_SERVICE_SIZE,
+              "OssUploadService exceeds EMBED_SERVICE_SIZE");
+
 OssUploadService::OssUploadService()
     : frameSlot_(&OssUploadService::onFrameReceived, this)
 {}
 
 void OssUploadService::start()
 {
-    queue_ = xQueueCreate(kQueueDepth, sizeof(CameraFrame));
+    queue_ = Queue::create<CameraFrame>(kQueueDepth);
     if (!queue_) {
         ESP_LOGE(TAG, "Failed to create frame queue");
         return;
@@ -38,7 +43,7 @@ void OssUploadService::start()
     }
     frameSlot_.connect(cam->onFrame);
 
-    xTaskCreatePinnedToCore(uploadTaskFunc, "oss_upload", 8192, this, 5, &uploadTask_, 1);
+    uploadTask_ = Task::createPinned(uploadTaskFunc, "oss_upload", 8192, this, 5, 1);
 
     ESP_LOGD(TAG, "start");
 }
@@ -47,19 +52,15 @@ void OssUploadService::stop()
 {
     frameSlot_.disconnect();
 
-    if (uploadTask_) {
-        vTaskDelete(uploadTask_);
-        uploadTask_ = nullptr;
-    }
+    uploadTask_.reset();
 
     if (queue_) {
         CameraFrame frame;
-        while (xQueueReceive(queue_, &frame, 0) == pdTRUE) {
+        while (queue_.receive(&frame, 0) == pdTRUE) {
             // Queued frames are heap copies (fb == nullptr).
             releaseCameraFrame(frame);
         }
-        vQueueDelete(queue_);
-        queue_ = nullptr;
+        queue_.reset();
     }
 
     ESP_LOGD(TAG, "stop");
@@ -85,7 +86,7 @@ void OssUploadService::onFrameReceived(const CameraFrame& msg, void* ctx)
     releaseCameraFrame(msg);
 
     CameraFrame queued{copy, msg.len, msg.seq, nullptr};
-    if (xQueueSend(self->queue_, &queued, 0) != pdTRUE) {
+    if (self->queue_.send(&queued, 0) != pdTRUE) {
         embed::heap::free(copy);
         ESP_LOGD(TAG, "q full drop seq=%lu", (unsigned long)msg.seq);
     } else {
@@ -100,13 +101,13 @@ void OssUploadService::uploadTaskFunc(void* arg)
     auto* oss = ServiceRegistry::instance().getService<OssService>();
     if (!oss) {
         ESP_LOGE(TAG, "OssService not found in registry");
-        vTaskDelete(nullptr);
+        vTaskSuspend(nullptr);
         return;
     }
 
     while (true) {
         CameraFrame frame;
-        if (xQueueReceive(self->queue_, &frame, portMAX_DELAY) != pdTRUE) {
+        if (self->queue_.receive(&frame, portMAX_DELAY) != pdTRUE) {
             continue;
         }
 

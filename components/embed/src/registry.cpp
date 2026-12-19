@@ -4,7 +4,7 @@ namespace embed {
 
 ServiceRegistry::ServiceRegistry() {
 #if EMBED_THREAD_SAFE
-    mutex_ = xSemaphoreCreateRecursiveMutex();
+    (void)mutex_.create();
 #endif
 }
 
@@ -44,15 +44,11 @@ void ServiceRegistry::stopAll() {
 
 #if EMBED_THREAD_SAFE
 void ServiceRegistry::lock() const {
-    if (mutex_) {
-        xSemaphoreTakeRecursive(mutex_, portMAX_DELAY);
-    }
+    mutex_.lock();
 }
 
 void ServiceRegistry::unlock() const {
-    if (mutex_) {
-        xSemaphoreGiveRecursive(mutex_);
-    }
+    mutex_.unlock();
 }
 #endif
 

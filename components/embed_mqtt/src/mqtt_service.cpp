@@ -32,7 +32,7 @@ static constexpr size_t kAliasTopicCapacity = 96;
 
 struct MqttService::TopicAliasTable {
     TopicAliasMap<CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX, kAliasTopicCapacity> map;
-    SemaphoreHandle_t mutex = nullptr;
+    Mutex mutex;
 };
 #endif
 
@@ -60,11 +60,7 @@ void MqttService::start() {
 }
 
 void MqttService::stop() {
-    if (reconnectTimer_) {
-        esp_timer_stop(reconnectTimer_);
-        esp_timer_delete(reconnectTimer_);
-        reconnectTimer_ = nullptr;
-    }
+    reconnectTimer_.reset();
 
     destroyMqttClient();
 
@@ -82,9 +78,7 @@ void MqttService::setBrokerEnabled(bool enabled)
     brokerEnabled_ = enabled;
     if (!enabled) {
         ESP_LOGD(TAG, "broker off");
-        if (reconnectTimer_) {
-            esp_timer_stop(reconnectTimer_);
-        }
+        reconnectTimer_.stop();
         handle(MqttStopEvent{});
         return;
     }
@@ -105,9 +99,7 @@ void MqttService::onWifiConnected(const WifiConnected& /*msg*/, void* ctx) {
 void MqttService::onWifiDisconnected(const WifiDisconnected& /*msg*/, void* ctx) {
     auto* self = static_cast<MqttService*>(ctx);
     ESP_LOGW(TAG, "wifi down -> stop");
-    if (self->reconnectTimer_) {
-        esp_timer_stop(self->reconnectTimer_);
-    }
+    self->reconnectTimer_.stop();
     self->handle(MqttStopEvent{});
 }
 
@@ -168,9 +160,9 @@ void MqttService::onStateChanged(const TransitionTo<MqttDisconnectedState>&) {
                 .name = "mqtt_reconnect",
                 .skip_unhandled_events = true
             };
-            esp_timer_create(&args, &reconnectTimer_);
+            (void)reconnectTimer_.create(args);
         }
-        esp_timer_start_once(reconnectTimer_, CONFIG_EMBED_MQTT_RECONNECT_INTERVAL_MS * 1000);
+        (void)reconnectTimer_.startOnce(CONFIG_EMBED_MQTT_RECONNECT_INTERVAL_MS * 1000);
     } else {
         ESP_LOGE(TAG, "max retry %d", CONFIG_EMBED_MQTT_MAX_RETRY);
         handle(MqttErrorEvent{.error = ESP_ERR_TIMEOUT});
@@ -179,17 +171,13 @@ void MqttService::onStateChanged(const TransitionTo<MqttDisconnectedState>&) {
 
 void MqttService::onStateChanged(const TransitionTo<MqttIdleState>&) {
     ESP_LOGD(TAG_SM, "idle");
-    if (reconnectTimer_) {
-        esp_timer_stop(reconnectTimer_);
-    }
+    reconnectTimer_.stop();
     destroyMqttClient();
 }
 
 void MqttService::onStateChanged(const TransitionTo<MqttErrorState>&) {
     ESP_LOGD(TAG_SM, "error");
-    if (reconnectTimer_) {
-        esp_timer_stop(reconnectTimer_);
-    }
+    reconnectTimer_.stop();
     if (std::holds_alternative<MqttConnectedState*>(getPrevState())) {
         onDisconnected.emit(MqttDisconnected{});
     }
@@ -290,7 +278,7 @@ esp_err_t MqttService::initMqttClient() {
     if (!aliasTable_) {
         aliasTable_ = new (std::nothrow) TopicAliasTable();
         if (aliasTable_) {
-            aliasTable_->mutex = xSemaphoreCreateMutex();
+            (void)aliasTable_->mutex.create();
         }
         if (!aliasTable_ || !aliasTable_->mutex) {
             ESP_LOGW(TAG, "alias OOM");
@@ -319,7 +307,6 @@ void MqttService::destroyMqttClient() {
     CONFIG_EMBED_MQTT_OUTBOUND_ALIAS_MAX > 0
     // Aliases die with their connection; drop the table for the next attempt.
     if (aliasTable_) {
-        vSemaphoreDelete(aliasTable_->mutex);
         delete aliasTable_;
         aliasTable_ = nullptr;
     }
@@ -478,7 +465,7 @@ int MqttService::publish(const char* topic, const char* data, int len,
 int MqttService::publishWithAlias(const char* topic, const char* data, int len,
                                   int qos, bool retain) {
     TopicAliasTable& table = *aliasTable_;
-    xSemaphoreTake(table.mutex, portMAX_DELAY);
+    table.mutex.lock();
 
     // set_publish_property() stores a pointer that the next publish on this
     // client consumes, so every publish has to run under the same lock. A
@@ -518,7 +505,7 @@ int MqttService::publishWithAlias(const char* topic, const char* data, int len,
         msgId = esp_mqtt_client_publish(client_, topic, data, len, qos, retain);
     }
 
-    xSemaphoreGive(table.mutex);
+    table.mutex.unlock();
     if (msgId < 0) {
         ESP_LOGE(TAG, "pub fail %s", topic);
     }

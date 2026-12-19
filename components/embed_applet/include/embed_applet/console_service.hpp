@@ -49,7 +49,7 @@ private:
 
     bool uartEnabled_ = false;
     bool rpcEnabled_ = false;
-    esp_timer_handle_t pollTimer_ = nullptr;
+    EspTimer pollTimer_;
     bool driverOwned_ = false;
 };
 

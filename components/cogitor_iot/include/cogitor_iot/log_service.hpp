@@ -46,7 +46,7 @@ private:
     // Re-entrancy guard.
     static thread_local bool publishing_;
 
-    esp_timer_handle_t flushTimer_ = nullptr;
+    embed::EspTimer flushTimer_;
 
     static constexpr int64_t kFlushIntervalUs = 2 * 1000 * 1000LL; // 2 s
 

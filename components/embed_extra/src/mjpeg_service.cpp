@@ -14,6 +14,9 @@ static const char* TAG = "mjpeg";
 
 namespace embed {
 
+static_assert(sizeof(MjpegService) <= EMBED_SERVICE_SIZE,
+              "MjpegService exceeds EMBED_SERVICE_SIZE");
+
 // ── Constructor ───────────────────────────────────────────────────────────
 
 MjpegService::MjpegService()
@@ -23,7 +26,7 @@ MjpegService::MjpegService()
 // ── Lifecycle ─────────────────────────────────────────────────────────────
 
 void MjpegService::start() {
-    queue_ = xQueueCreate(CONFIG_EMBED_MJPEG_QUEUE_DEPTH, sizeof(CameraFrame));
+    queue_ = Queue::create<CameraFrame>(CONFIG_EMBED_MJPEG_QUEUE_DEPTH);
     if (!queue_) {
         ESP_LOGE(TAG, "Failed to create frame queue");
         return;
@@ -70,12 +73,11 @@ void MjpegService::stop() {
     if (queue_) {
         // Drain and return any pending frames
         CameraFrame frame;
-        while (xQueueReceive(queue_, &frame, 0) == pdTRUE) {
+        while (queue_.receive(&frame, 0) == pdTRUE) {
             if (frame.fb) esp_camera_fb_return(frame.fb);
             else free(frame.data);
         }
-        vQueueDelete(queue_);
-        queue_ = nullptr;
+        queue_.reset();
     }
 
     ESP_LOGD(TAG, "stop");
@@ -90,7 +92,7 @@ void MjpegService::onFrameReceived(const CameraFrame& msg, void* ctx) {
         return;
     }
     // Single consumer — pass buffer directly to queue without copying
-    if (xQueueSend(self->queue_, &msg, 0) != pdTRUE) {
+    if (self->queue_.send(&msg, 0) != pdTRUE) {
         releaseCameraFrame(msg);
         ESP_LOGD(TAG, "q full drop seq=%lu", (unsigned long)msg.seq);
     }
@@ -114,7 +116,7 @@ esp_err_t MjpegService::streamHandler(httpd_req_t* req) {
         if (!self->queue_) break;
 
         CameraFrame frame;
-        if (xQueueReceive(self->queue_, &frame, pdMS_TO_TICKS(2000)) != pdTRUE) {
+        if (self->queue_.receive(&frame, pdMS_TO_TICKS(2000)) != pdTRUE) {
             // Timeout — client likely still connected; send keep-alive boundary
             res = httpd_resp_send_chunk(req, MJPEG_BOUNDARY_STR,
                                         strlen(MJPEG_BOUNDARY_STR));

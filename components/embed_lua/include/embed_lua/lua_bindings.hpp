@@ -1,7 +1,6 @@
 #pragma once
 
-#include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
+#include "embed/rtos.hpp"
 
 struct lua_State;
 
@@ -15,7 +14,7 @@ struct Ev {
 };
 
 /// Queue for timer/RPC trampolines → lua task. Set before registerBindings.
-void setEventQueue(QueueHandle_t q);
+void setEventQueue(embed::Queue* q);
 
 /// Register gpio / led / iot / log / every into global env. Call on lua task only.
 void registerBindings(lua_State* L);

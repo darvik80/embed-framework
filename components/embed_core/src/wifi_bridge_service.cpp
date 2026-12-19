@@ -1,7 +1,10 @@
 #include "embed_core/wifi_bridge_service.hpp"
 #include "embed_core/device_settings.hpp"
 #include "embed_core/nvs_store.hpp"
-#include "embed/heap.hpp"
+#include "embed/rtos.hpp"
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #include "netbridge.h"
 #include "esp_event.h"
@@ -45,9 +48,9 @@ bool resolveWifiSettings(WifiSettings& ws)
 struct WifiBridgeService::Impl {
     WifiBridgeService* owner = nullptr;
     std::unique_ptr<net::NetLinkTask> link;
-    TaskHandle_t worker = nullptr;
-    bool workerExtStack = false;
-    esp_event_handler_instance_t ipHandler = nullptr;
+    Task worker;
+    volatile bool workerIdle = true;
+    EventSubscription ipHandler;
     volatile bool running = false;
     bool gotIp = false;
     char ssid[33]{};
@@ -92,12 +95,10 @@ void WifiBridgeService::start()
         return;
     }
 
-    ret = esp_event_handler_instance_register(IP_EVENT, ESP_EVENT_ANY_ID,
-                                              &Impl::ipEventHandler, impl_.get(),
-                                              &impl_->ipHandler);
+    ret = impl_->ipHandler.subscribe(
+        IP_EVENT, ESP_EVENT_ANY_ID, &Impl::ipEventHandler, impl_.get());
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "ip handler: %s", esp_err_to_name(ret));
-        impl_->ipHandler = nullptr;
         return;
     }
 
@@ -120,23 +121,22 @@ void WifiBridgeService::start()
     if (!impl_->link->start()) {
         ESP_LOGE(TAG, "netbridge %s start failed", net::NetLink::transport_name());
         impl_->link.reset();
-        esp_event_handler_instance_unregister(IP_EVENT, ESP_EVENT_ANY_ID, impl_->ipHandler);
-        impl_->ipHandler = nullptr;
+        impl_->ipHandler.reset();
         return;
     }
     ESP_LOGI(TAG, "netbridge %s link started", net::NetLink::transport_name());
 
     impl_->running = true;
-    if (embed::heap::createPreferPsram(
-            &Impl::workerEntry, "wifi_bridge", 4096, impl_.get(), 5,
-            &impl_->worker, &impl_->workerExtStack) != pdPASS) {
+    impl_->workerIdle = false;
+    impl_->worker = Task::create(
+        &Impl::workerEntry, "wifi_bridge", 4096, impl_.get(), 5);
+    if (!impl_->worker) {
         ESP_LOGE(TAG, "bridge worker create failed");
-        impl_->workerExtStack = false;
+        impl_->workerIdle = true;
         impl_->running = false;
         impl_->link->stop();
         impl_->link.reset();
-        esp_event_handler_instance_unregister(IP_EVENT, ESP_EVENT_ANY_ID, impl_->ipHandler);
-        impl_->ipHandler = nullptr;
+        impl_->ipHandler.reset();
         return;
     }
 }
@@ -147,20 +147,18 @@ void WifiBridgeService::stop()
         return;
     }
 
-    if (impl_->ipHandler) {
-        esp_event_handler_instance_unregister(IP_EVENT, ESP_EVENT_ANY_ID, impl_->ipHandler);
-        impl_->ipHandler = nullptr;
-    }
+    impl_->ipHandler.reset();
 
     impl_->running = false;
     if (impl_->worker) {
-        for (int i = 0; i < 100 && impl_->worker != nullptr; ++i) {
+        for (int i = 0; i < 100 && !impl_->workerIdle; ++i) {
             vTaskDelay(pdMS_TO_TICKS(20));
         }
-        if (impl_->worker != nullptr) {
+        if (!impl_->workerIdle) {
             ESP_LOGW(TAG, "bridge worker still busy; leaving the link allocated");
             return;
         }
+        impl_->worker.reset();
     }
     if (impl_->link) {
         impl_->link->stop();
@@ -259,10 +257,8 @@ void WifiBridgeService::Impl::workerLoop()
         vTaskDelay(pdMS_TO_TICKS(500));
     }
 
-    const bool ext = workerExtStack;
-    worker = nullptr;
-    workerExtStack = false;
-    embed::heap::deleteSelf(ext);
+    workerIdle = true;
+    vTaskSuspend(nullptr);
 }
 
 bool WifiBridgeService::Impl::netifHasIp() const

@@ -2,8 +2,6 @@
 
 #include "embed/embed.hpp"
 #include "embed_extra/camera_service.hpp"
-#include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
 
 namespace embed {
 
@@ -28,8 +26,8 @@ public:
     void stop() override;
 
 private:
-    QueueHandle_t     queue_      = nullptr;
-    TaskHandle_t      uploadTask_ = nullptr;
+    Queue queue_;
+    Task  uploadTask_;
     Slot<CameraFrame> frameSlot_;
 
     static void onFrameReceived(const CameraFrame& msg, void* ctx);

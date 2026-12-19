@@ -86,6 +86,7 @@ private:
     struct Hw;
     struct Strip;
     Hw* hw_ = nullptr;
+    mutable Mutex lock_;
     bool active_ = false;
     bool rpcRegistered_ = false;
 

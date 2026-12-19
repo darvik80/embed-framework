@@ -9,6 +9,7 @@
 #error "EMBED_BLE_BACKEND_INTERNAL requires CONFIG_BT_NIMBLE_ENABLED=y"
 #endif
 
+#include "embed/rtos.hpp"
 #include "embed/types.hpp"
 #include "embed_applet/console.hpp"
 #include "embed_core/device_settings.hpp"
@@ -76,7 +77,7 @@ struct BleService::Impl {
     embed::array<char, 320> line{};
     size_t lineLen = 0;
     char name[16] = "embed-ble";
-    SemaphoreHandle_t synced = nullptr;
+    embed::BinarySemaphore synced;
 
     static Impl* active;
 
@@ -125,7 +126,7 @@ void BleService::Impl::onSync()
         (void)self->startAdv();
     }
     if (self->synced) {
-        xSemaphoreGive(self->synced);
+        self->synced.give();
     }
 }
 
@@ -391,8 +392,7 @@ esp_err_t BleService::Impl::startHost()
 
     active = this;
     if (!synced) {
-        synced = xSemaphoreCreateBinary();
-        if (!synced) return ESP_ERR_NO_MEM;
+        if (!synced.create()) return ESP_ERR_NO_MEM;
     }
 
     esp_err_t err = nimble_port_init();
@@ -444,10 +444,7 @@ void BleService::Impl::shutdownHost()
     hostUp = false;
     gattTables().registered = false;
     active = nullptr;
-    if (synced) {
-        vSemaphoreDelete(synced);
-        synced = nullptr;
-    }
+    synced.reset();
 }
 
 BleService::BleService() = default;
@@ -494,7 +491,7 @@ esp_err_t BleService::enable()
     }
 
     if (first && impl_->synced) {
-        if (xSemaphoreTake(impl_->synced, pdMS_TO_TICKS(5000)) != pdTRUE) {
+        if (!impl_->synced.take(pdMS_TO_TICKS(5000))) {
             ESP_LOGW(TAG, "sync timeout — trying advertise anyway");
             (void)impl_->startAdv();
         }

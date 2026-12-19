@@ -172,19 +172,15 @@ void LogService::start()
         .name = "log_flush",
         .skip_unhandled_events = true
     };
-    esp_timer_create(&args, &flushTimer_);
-    esp_timer_start_periodic(flushTimer_, kFlushIntervalUs);
+    (void)flushTimer_.create(args);
+    (void)flushTimer_.startPeriodic(kFlushIntervalUs);
 
     ESP_LOGD(TAG, "start minlvl=%d", minLevel_);
 }
 
 void LogService::stop()
 {
-    if (flushTimer_) {
-        esp_timer_stop(flushTimer_);
-        esp_timer_delete(flushTimer_);
-        flushTimer_ = nullptr;
-    }
+    flushTimer_.reset();
 
     // Flush remaining entries before restoring original vprintf.
     flush();

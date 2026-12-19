@@ -33,9 +33,8 @@ struct LedStripService::Strip {
 };
 
 struct LedStripService::Hw {
-    SemaphoreHandle_t lock = nullptr;
-    uint8_t           cap  = 0;
-    Strip*            strips = nullptr;
+    uint8_t cap = 0;
+    Strip*  strips = nullptr;
 };
 
 LedStripService::~LedStripService() {
@@ -57,12 +56,9 @@ void LedStripService::start() {
     }
     hw->strips = static_cast<Strip*>(
         embed::heap::callocPreferPsram(hw->cap, sizeof(Strip)));
-    hw->lock = xSemaphoreCreateMutex();
-    if (!hw->strips || !hw->lock) {
+    if (!lock_.create() || !hw->strips) {
         ESP_LOGE(TAG, "strip table alloc failed");
-        if (hw->lock) {
-            vSemaphoreDelete(hw->lock);
-        }
+        lock_.reset();
         embed::heap::free(hw->strips);
         embed::heap::free(hw);
         return;
@@ -79,10 +75,7 @@ void LedStripService::stop() {
         return;
     }
     detachAll();
-    if (hw_->lock) {
-        vSemaphoreDelete(hw_->lock);
-        hw_->lock = nullptr;
-    }
+    lock_.reset();
     embed::heap::free(hw_->strips);
     hw_->strips = nullptr;
     embed::heap::free(hw_);
@@ -140,7 +133,7 @@ bool LedStripService::attach(int gpio, uint16_t count, uint8_t brightness) {
         brightness = static_cast<uint8_t>(CONFIG_EMBED_LED_STRIP_DEFAULT_BRIGHTNESS);
     }
 
-    xSemaphoreTake(hw_->lock, portMAX_DELAY);
+    lock_.lock();
 
     if (Strip* existing = find(gpio)) {
         ESP_LOGD(TAG, "rebind gpio=%d was=%u", gpio, existing->count);
@@ -149,7 +142,7 @@ bool LedStripService::attach(int gpio, uint16_t count, uint8_t brightness) {
 
     Strip* slot = allocSlot();
     if (!slot) {
-        xSemaphoreGive(hw_->lock);
+        lock_.unlock();
         ESP_LOGE(TAG, "no free slot (max %u) for gpio=%d", hw_->cap, gpio);
         return false;
     }
@@ -157,7 +150,7 @@ bool LedStripService::attach(int gpio, uint16_t count, uint8_t brightness) {
     slot->pixels = static_cast<uint8_t*>(
         embed::heap::callocPreferPsram(static_cast<size_t>(count) * 3, 1));
     if (!slot->pixels) {
-        xSemaphoreGive(hw_->lock);
+        lock_.unlock();
         ESP_LOGE(TAG, "pixel alloc failed gpio=%d count=%u", gpio, count);
         return false;
     }
@@ -179,7 +172,7 @@ bool LedStripService::attach(int gpio, uint16_t count, uint8_t brightness) {
     if (err != ESP_OK) {
         embed::heap::free(slot->pixels);
         slot->pixels = nullptr;
-        xSemaphoreGive(hw_->lock);
+        lock_.unlock();
         ESP_LOGE(TAG, "RMT init failed gpio=%d: %s", gpio, esp_err_to_name(err));
         return false;
     }
@@ -190,7 +183,7 @@ bool LedStripService::attach(int gpio, uint16_t count, uint8_t brightness) {
     led_strip_clear(slot->handle);
     led_strip_refresh(slot->handle);
     const Strip snap = *slot;
-    xSemaphoreGive(hw_->lock);
+    lock_.unlock();
 
     emitChanged(snap, 0, 0, 0, false);
     ESP_LOGD(TAG, "attach gpio=%d n=%u br=%u", gpio, count, brightness);
@@ -201,15 +194,15 @@ bool LedStripService::detach(int gpio) {
     if (!hw_) {
         return false;
     }
-    xSemaphoreTake(hw_->lock, portMAX_DELAY);
+    lock_.lock();
     Strip* s = find(gpio);
     if (!s) {
-        xSemaphoreGive(hw_->lock);
+        lock_.unlock();
         return false;
     }
     ESP_LOGD(TAG, "detach gpio=%d", gpio);
     destroyStrip(*s);
-    xSemaphoreGive(hw_->lock);
+    lock_.unlock();
     return true;
 }
 
@@ -217,22 +210,22 @@ void LedStripService::detachAll() {
     if (!hw_) {
         return;
     }
-    xSemaphoreTake(hw_->lock, portMAX_DELAY);
+    lock_.lock();
     for (uint8_t i = 0; i < hw_->cap; ++i) {
         if (hw_->strips[i].gpio >= 0) {
             destroyStrip(hw_->strips[i]);
         }
     }
-    xSemaphoreGive(hw_->lock);
+    lock_.unlock();
 }
 
 bool LedStripService::attached(int gpio) const {
     if (!hw_) {
         return false;
     }
-    xSemaphoreTake(hw_->lock, portMAX_DELAY);
+    lock_.lock();
     const bool ok = find(gpio) != nullptr;
-    xSemaphoreGive(hw_->lock);
+    lock_.unlock();
     return ok;
 }
 
@@ -240,10 +233,10 @@ uint16_t LedStripService::ledCount(int gpio) const {
     if (!hw_) {
         return 0;
     }
-    xSemaphoreTake(hw_->lock, portMAX_DELAY);
+    lock_.lock();
     const Strip* s = find(gpio);
     const uint16_t n = s ? s->count : 0;
-    xSemaphoreGive(hw_->lock);
+    lock_.unlock();
     return n;
 }
 
@@ -251,10 +244,10 @@ uint8_t LedStripService::brightness(int gpio) const {
     if (!hw_) {
         return 0;
     }
-    xSemaphoreTake(hw_->lock, portMAX_DELAY);
+    lock_.lock();
     const Strip* s = find(gpio);
     const uint8_t b = s ? s->brightness : 0;
-    xSemaphoreGive(hw_->lock);
+    lock_.unlock();
     return b;
 }
 
@@ -262,14 +255,14 @@ uint8_t LedStripService::stripCount() const {
     if (!hw_) {
         return 0;
     }
-    xSemaphoreTake(hw_->lock, portMAX_DELAY);
+    lock_.lock();
     uint8_t n = 0;
     for (uint8_t i = 0; i < hw_->cap; ++i) {
         if (hw_->strips[i].gpio >= 0) {
             ++n;
         }
     }
-    xSemaphoreGive(hw_->lock);
+    lock_.unlock();
     return n;
 }
 
@@ -277,7 +270,7 @@ uint8_t LedStripService::list(LedStripInfo* out, uint8_t max) const {
     if (!hw_ || !out || max == 0) {
         return 0;
     }
-    xSemaphoreTake(hw_->lock, portMAX_DELAY);
+    lock_.lock();
     uint8_t n = 0;
     for (uint8_t i = 0; i < hw_->cap && n < max; ++i) {
         const Strip& s = hw_->strips[i];
@@ -286,7 +279,7 @@ uint8_t LedStripService::list(LedStripInfo* out, uint8_t max) const {
         }
         out[n++] = LedStripInfo{s.gpio, s.count, s.brightness};
     }
-    xSemaphoreGive(hw_->lock);
+    lock_.unlock();
     return n;
 }
 
@@ -294,16 +287,16 @@ bool LedStripService::setBrightness(int gpio, uint8_t brightness) {
     if (!hw_) {
         return false;
     }
-    xSemaphoreTake(hw_->lock, portMAX_DELAY);
+    lock_.lock();
     Strip* s = find(gpio);
     if (!s) {
-        xSemaphoreGive(hw_->lock);
+        lock_.unlock();
         return false;
     }
     s->brightness = brightness;
     const bool ok = refresh(*s);
     const Strip snap = *s;
-    xSemaphoreGive(hw_->lock);
+    lock_.unlock();
     emitChanged(snap, 0, 0, 0, brightness > 0);
     return ok;
 }
@@ -312,16 +305,16 @@ bool LedStripService::setPixel(int gpio, uint16_t index, uint8_t r, uint8_t g, u
     if (!hw_) {
         return false;
     }
-    xSemaphoreTake(hw_->lock, portMAX_DELAY);
+    lock_.lock();
     Strip* s = find(gpio);
     if (!s || index >= s->count) {
-        xSemaphoreGive(hw_->lock);
+        lock_.unlock();
         return false;
     }
     s->pixels[index * 3 + 0] = r;
     s->pixels[index * 3 + 1] = g;
     s->pixels[index * 3 + 2] = b;
-    xSemaphoreGive(hw_->lock);
+    lock_.unlock();
     return true;
 }
 
@@ -329,10 +322,10 @@ bool LedStripService::setRange(int gpio, uint16_t offset, uint16_t length, uint8
     if (!hw_ || length == 0) {
         return false;
     }
-    xSemaphoreTake(hw_->lock, portMAX_DELAY);
+    lock_.lock();
     Strip* s = find(gpio);
     if (!s || static_cast<uint32_t>(offset) + length > s->count) {
-        xSemaphoreGive(hw_->lock);
+        lock_.unlock();
         return false;
     }
     for (uint16_t i = 0; i < length; ++i) {
@@ -343,7 +336,7 @@ bool LedStripService::setRange(int gpio, uint16_t offset, uint16_t length, uint8
     }
     const bool ok = refresh(*s);
     const Strip snap = *s;
-    xSemaphoreGive(hw_->lock);
+    lock_.unlock();
     emitChanged(snap, r, g, b, r || g || b);
     return ok;
 }
@@ -352,10 +345,10 @@ bool LedStripService::fill(int gpio, uint8_t r, uint8_t g, uint8_t b) {
     if (!hw_) {
         return false;
     }
-    xSemaphoreTake(hw_->lock, portMAX_DELAY);
+    lock_.lock();
     Strip* s = find(gpio);
     if (!s) {
-        xSemaphoreGive(hw_->lock);
+        lock_.unlock();
         return false;
     }
     for (uint16_t i = 0; i < s->count; ++i) {
@@ -365,7 +358,7 @@ bool LedStripService::fill(int gpio, uint8_t r, uint8_t g, uint8_t b) {
     }
     const bool ok = refresh(*s);
     const Strip snap = *s;
-    xSemaphoreGive(hw_->lock);
+    lock_.unlock();
     emitChanged(snap, r, g, b, r || g || b);
     return ok;
 }
@@ -378,14 +371,14 @@ bool LedStripService::refresh(int gpio) {
     if (!hw_) {
         return false;
     }
-    xSemaphoreTake(hw_->lock, portMAX_DELAY);
+    lock_.lock();
     Strip* s = find(gpio);
     if (!s) {
-        xSemaphoreGive(hw_->lock);
+        lock_.unlock();
         return false;
     }
     const bool ok = refresh(*s);
-    xSemaphoreGive(hw_->lock);
+    lock_.unlock();
     return ok;
 }
 

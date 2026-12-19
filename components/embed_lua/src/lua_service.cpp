@@ -5,6 +5,9 @@
 #include "embed/heap.hpp"
 #include "embed_core/nvs_store.hpp"
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
 #include "cJSON.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -103,7 +106,7 @@ size_t LuaService::ramBytes() const
 esp_err_t LuaService::openVm()
 {
     if (!queue_) {
-        queue_ = xQueueCreate(16, sizeof(embed::lua::Ev));
+        queue_ = Queue::create<embed::lua::Ev>(16);
         if (!queue_) {
             std::snprintf(fail_, sizeof(fail_), "event queue OOM");
             return ESP_ERR_NO_MEM;
@@ -124,7 +127,7 @@ esp_err_t LuaService::openVm()
         std::snprintf(fail_, sizeof(fail_), "lua_newstate OOM");
         return ESP_ERR_NO_MEM;
     }
-    embed::lua::setEventQueue(queue_);
+    embed::lua::setEventQueue(&queue_);
     luaL_openlibs(L_);
     embed::lua::registerBindings(L_);
     if (tickBudget_ > 0) {
@@ -143,10 +146,8 @@ void LuaService::closeVm()
         lua_close(L_);
         L_ = nullptr;
     }
-    if (queue_) {
-        vQueueDelete(queue_);
-        queue_ = nullptr;
-    }
+    queue_.reset();
+    embed::lua::setEventQueue(nullptr);
     g_alloc = {};
 }
 
@@ -157,11 +158,9 @@ void LuaService::taskEntry(void* arg)
 
 void LuaService::runTask()
 {
-    const bool ext = taskExtStack_;
-    auto die = [this, ext]() {
-        task_ = nullptr;
-        taskExtStack_ = false;
-        embed::heap::deleteSelf(ext);
+    auto park = [this]() {
+        taskIdle_ = true;
+        vTaskSuspend(nullptr);
     };
 
     char* buf = static_cast<char*>(
@@ -170,7 +169,7 @@ void LuaService::runTask()
     if (!buf) {
         std::snprintf(fail_, sizeof(fail_), "script buffer OOM");
         state_ = applet::State::Failed;
-        die();
+        park();
         return;
     }
     const esp_err_t gr = embed::lua::sourceGet(buf, embed::lua::kSourceGetMaxBytes + 1, &sz, nullptr);
@@ -178,14 +177,14 @@ void LuaService::runTask()
         embed::heap::free(buf);
         std::snprintf(fail_, sizeof(fail_), "script too large for load");
         state_ = applet::State::Failed;
-        die();
+        park();
         return;
     }
     if (gr != ESP_OK) {
         embed::heap::free(buf);
         std::snprintf(fail_, sizeof(fail_), "source get failed");
         state_ = applet::State::Failed;
-        die();
+        park();
         return;
     }
 
@@ -195,7 +194,7 @@ void LuaService::runTask()
         while (state_ == applet::State::Running) {
             vTaskDelay(pdMS_TO_TICKS(500));
         }
-        die();
+        park();
         return;
     }
 
@@ -204,7 +203,7 @@ void LuaService::runTask()
         ESP_LOGE(TAG, "load: %s", fail_);
         embed::heap::free(buf);
         state_ = applet::State::Failed;
-        die();
+        park();
         return;
     }
     embed::heap::free(buf);
@@ -214,7 +213,7 @@ void LuaService::runTask()
         ESP_LOGE(TAG, "run: %s", fail_);
         lua_pop(L_, 1);
         state_ = applet::State::Failed;
-        die();
+        park();
         return;
     }
 
@@ -222,7 +221,7 @@ void LuaService::runTask()
     while (state_ == applet::State::Running) {
         (void)embed::lua::pollEvent(L_, pdMS_TO_TICKS(200));
     }
-    die();
+    park();
 }
 
 void LuaService::loadConfig()
@@ -274,6 +273,9 @@ esp_err_t LuaService::enable()
     if (state_ == applet::State::Running) {
         return ESP_OK;
     }
+    if (task_) {
+        task_.reset();
+    }
     fail_[0] = '\0';
     loadConfig();
     if (openVm() != ESP_OK) {
@@ -281,11 +283,10 @@ esp_err_t LuaService::enable()
         return ESP_FAIL;
     }
     state_ = applet::State::Running;
-    const BaseType_t ok = embed::heap::createPinnedPreferPsram(
-        &LuaService::taskEntry, "lua_applet", 8192, this, 5, &task_, 0,
-        &taskExtStack_);
-    if (ok != pdPASS) {
-        taskExtStack_ = false;
+    taskIdle_ = false;
+    task_ = Task::createPinned(&LuaService::taskEntry, "lua_applet", 8192, this, 5, 0);
+    if (!task_) {
+        taskIdle_ = true;
         closeVm();
         state_ = applet::State::Failed;
         std::snprintf(fail_, sizeof(fail_), "task create failed");
@@ -300,9 +301,10 @@ void LuaService::disable()
         return;
     }
     state_ = applet::State::Stopped;
-    for (int i = 0; i < 50 && task_; ++i) {
+    for (int i = 0; i < 50 && task_ && !taskIdle_; ++i) {
         vTaskDelay(pdMS_TO_TICKS(20));
     }
+    task_.reset();
     closeVm();
     ESP_LOGD(TAG, "stop");
 }

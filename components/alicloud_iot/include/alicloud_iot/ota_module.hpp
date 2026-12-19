@@ -1,6 +1,7 @@
 #pragma once
 
 #include "alicloud_iot/alicloud_module.hpp"
+#include "embed/rtos.hpp"
 #include "esp_ota_ops.h"
 #include <array>
 #include <atomic>
@@ -69,6 +70,7 @@ private:
     std::string         moduleName_;
     OtaFirmwareCallback firmwareCb_;
     std::atomic<bool>   otaInProgress_{false};
+    embed::Task         otaTask_;
 
     std::string buildOtaTopic(const std::string& suffix) const;
 

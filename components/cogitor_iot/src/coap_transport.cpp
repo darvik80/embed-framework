@@ -88,8 +88,8 @@ void CoapTransport::start()
     args.arg = this;
     args.dispatch_method = ESP_TIMER_TASK;
     args.name = "coap_heartbeat";
-    if (esp_timer_create(&args, &heartbeatTimer_) == ESP_OK) {
-        esp_timer_start_periodic(heartbeatTimer_, kHeartbeatPeriodUs);
+    if (heartbeatTimer_.create(args) &&
+        heartbeatTimer_.startPeriodic(kHeartbeatPeriodUs)) {
     } else {
         ESP_LOGE(TAG, "heartbeat timer create failed");
     }
@@ -97,11 +97,7 @@ void CoapTransport::start()
 
 void CoapTransport::stop()
 {
-    if (heartbeatTimer_) {
-        esp_timer_stop(heartbeatTimer_);
-        esp_timer_delete(heartbeatTimer_);
-        heartbeatTimer_ = nullptr;
-    }
+    heartbeatTimer_.reset();
     stateSlot_.disconnect();
     notificationSlot_.disconnect();
     client_.reset();

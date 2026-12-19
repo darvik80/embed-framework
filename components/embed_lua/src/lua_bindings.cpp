@@ -4,6 +4,7 @@
 #include "cogitor_iot/cogitor_iot_service.hpp"
 #include "cogitor_iot/telemetry.hpp"
 #include "embed/registry.hpp"
+#include "embed/sync.hpp"
 #include "embed_extra/led_strip_service.hpp"
 
 #include "driver/gpio.h"
@@ -31,11 +32,11 @@ static constexpr char TAG[] = "app.lua";
 namespace {
 
 struct TimerSlot {
-    esp_timer_handle_t handle = nullptr;
+    embed::EspTimer timer;
     int ref = LUA_NOREF;
 };
 
-static QueueHandle_t g_evtQ = nullptr;
+static embed::Queue* g_evtQ = nullptr;
 static std::vector<TimerSlot> g_timers;
 static std::vector<std::string> g_rpcMethods;
 static std::vector<int> g_luaAttachedGpios;
@@ -272,7 +273,7 @@ static void timerCb(void* arg)
         return;
     }
     Ev ev{EvType::Timer, slot->ref};
-    (void)xQueueSend(g_evtQ, &ev, 0);
+    (void)g_evtQ->send(&ev, 0);
 }
 
 int l_every(lua_State* L)
@@ -297,12 +298,12 @@ int l_every(lua_State* L)
         .name = "lua_every",
         .skip_unhandled_events = true,
     };
-    if (esp_timer_create(&args, &slot.handle) != ESP_OK) {
+    if (!slot.timer.create(args) ||
+        !slot.timer.startPeriodic(static_cast<uint64_t>(ms) * 1000ULL)) {
         luaL_unref(L, LUA_REGISTRYINDEX, ref);
         g_timers.pop_back();
         return luaL_error(L, "timer create failed");
     }
-    esp_timer_start_periodic(slot.handle, static_cast<uint64_t>(ms) * 1000ULL);
     return 0;
 }
 
@@ -315,7 +316,7 @@ void setFuncs(lua_State* L, const char* global, const luaL_Reg* regs)
 
 } // namespace
 
-void setEventQueue(QueueHandle_t q)
+void setEventQueue(embed::Queue* q)
 {
     g_evtQ = q;
 }
@@ -327,7 +328,7 @@ bool pollEvent(lua_State* L, TickType_t waitTicks)
         return false;
     }
     Ev ev{};
-    if (xQueueReceive(g_evtQ, &ev, waitTicks) != pdTRUE) {
+    if (g_evtQ->receive(&ev, waitTicks) != pdTRUE) {
         return false;
     }
     if (ev.type == EvType::Timer) {
@@ -370,11 +371,7 @@ void registerBindings(lua_State* L)
 void clearBindings(lua_State* L)
 {
     for (auto& t : g_timers) {
-        if (t.handle) {
-            esp_timer_stop(t.handle);
-            esp_timer_delete(t.handle);
-            t.handle = nullptr;
-        }
+        t.timer.reset();
         if (L && t.ref != LUA_NOREF) {
             luaL_unref(L, LUA_REGISTRYINDEX, t.ref);
             t.ref = LUA_NOREF;

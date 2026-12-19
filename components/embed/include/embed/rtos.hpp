@@ -12,7 +12,10 @@
 
 #if EMBED_HEAP_CAPS
 
+#include "esp_event.h"
+#include "esp_timer.h"
 #include "freertos/event_groups.h"
+#include "freertos/semphr.h"
 #include "freertos/stream_buffer.h"
 #include "freertos/timers.h"
 
@@ -583,6 +586,287 @@ public:
 private:
     StreamBufferHandle_t h_ = nullptr;
     bool ext_ = false;
+};
+
+// ── Mutex ──────────────────────────────────────────────────────────────
+
+class Mutex {
+public:
+    Mutex() = default;
+    ~Mutex() { reset(); }
+
+    Mutex(const Mutex&) = delete;
+    Mutex& operator=(const Mutex&) = delete;
+
+    [[nodiscard]] bool create()
+    {
+        if (!handle_) {
+            handle_ = xSemaphoreCreateMutex();
+        }
+        return handle_ != nullptr;
+    }
+
+    void reset()
+    {
+        if (handle_) {
+            vSemaphoreDelete(handle_);
+            handle_ = nullptr;
+        }
+    }
+
+    void lock()
+    {
+        if (handle_) {
+            xSemaphoreTake(handle_, portMAX_DELAY);
+        }
+    }
+
+    void unlock()
+    {
+        if (handle_) {
+            xSemaphoreGive(handle_);
+        }
+    }
+
+    [[nodiscard]] SemaphoreHandle_t get() const { return handle_; }
+    explicit operator bool() const { return handle_ != nullptr; }
+
+private:
+    SemaphoreHandle_t handle_ = nullptr;
+};
+
+class RecursiveMutex {
+public:
+    RecursiveMutex() = default;
+    ~RecursiveMutex() { reset(); }
+
+    RecursiveMutex(const RecursiveMutex&) = delete;
+    RecursiveMutex& operator=(const RecursiveMutex&) = delete;
+
+    [[nodiscard]] bool create()
+    {
+        if (!handle_) {
+            handle_ = xSemaphoreCreateRecursiveMutex();
+        }
+        return handle_ != nullptr;
+    }
+
+    void reset()
+    {
+        if (handle_) {
+            vSemaphoreDelete(handle_);
+            handle_ = nullptr;
+        }
+    }
+
+    void lock()
+    {
+        if (handle_) {
+            xSemaphoreTakeRecursive(handle_, portMAX_DELAY);
+        }
+    }
+
+    void unlock()
+    {
+        if (handle_) {
+            xSemaphoreGiveRecursive(handle_);
+        }
+    }
+
+    explicit operator bool() const { return handle_ != nullptr; }
+
+private:
+    SemaphoreHandle_t handle_ = nullptr;
+};
+
+/// Takes `mutex` for the lifetime of the guard.
+class LockGuard {
+public:
+    explicit LockGuard(Mutex& mutex) : mutex_(&mutex) { mutex_->lock(); }
+    ~LockGuard() { mutex_->unlock(); }
+
+    LockGuard(const LockGuard&) = delete;
+    LockGuard& operator=(const LockGuard&) = delete;
+
+private:
+    Mutex* mutex_ = nullptr;
+};
+
+class RecursiveLockGuard {
+public:
+    explicit RecursiveLockGuard(RecursiveMutex& mutex) : mutex_(&mutex) { mutex_->lock(); }
+    ~RecursiveLockGuard() { mutex_->unlock(); }
+
+    RecursiveLockGuard(const RecursiveLockGuard&) = delete;
+    RecursiveLockGuard& operator=(const RecursiveLockGuard&) = delete;
+
+private:
+    RecursiveMutex* mutex_ = nullptr;
+};
+
+// ── Binary semaphore ───────────────────────────────────────────────────
+
+class BinarySemaphore {
+public:
+    BinarySemaphore() = default;
+    ~BinarySemaphore() { reset(); }
+
+    BinarySemaphore(const BinarySemaphore&) = delete;
+    BinarySemaphore& operator=(const BinarySemaphore&) = delete;
+
+    [[nodiscard]] bool create()
+    {
+        if (!handle_) {
+            handle_ = xSemaphoreCreateBinary();
+        }
+        return handle_ != nullptr;
+    }
+
+    void reset()
+    {
+        if (handle_) {
+            vSemaphoreDelete(handle_);
+            handle_ = nullptr;
+        }
+    }
+
+    [[nodiscard]] bool take(TickType_t wait = portMAX_DELAY)
+    {
+        return handle_ && xSemaphoreTake(handle_, wait) == pdTRUE;
+    }
+
+    void give()
+    {
+        if (handle_) {
+            xSemaphoreGive(handle_);
+        }
+    }
+
+    /// Returns true when a higher-priority task was woken.
+    bool giveFromIsr()
+    {
+        if (!handle_) {
+            return false;
+        }
+        BaseType_t woken = pdFALSE;
+        xSemaphoreGiveFromISR(handle_, &woken);
+        return woken == pdTRUE;
+    }
+
+    explicit operator bool() const { return handle_ != nullptr; }
+
+private:
+    SemaphoreHandle_t handle_ = nullptr;
+};
+
+// ── esp_timer ──────────────────────────────────────────────────────────
+
+/// Owns an esp_timer. `reset()` stops and deletes it.
+class EspTimer {
+public:
+    EspTimer() = default;
+    ~EspTimer() { reset(); }
+
+    EspTimer(const EspTimer&) = delete;
+    EspTimer& operator=(const EspTimer&) = delete;
+
+    EspTimer(EspTimer&& other) noexcept : handle_(other.handle_)
+    {
+        other.handle_ = nullptr;
+    }
+    EspTimer& operator=(EspTimer&& other) noexcept
+    {
+        if (this != &other) {
+            reset();
+            handle_ = other.handle_;
+            other.handle_ = nullptr;
+        }
+        return *this;
+    }
+
+    [[nodiscard]] bool create(const esp_timer_create_args_t& args)
+    {
+        reset();
+        return esp_timer_create(&args, &handle_) == ESP_OK;
+    }
+
+    [[nodiscard]] bool startPeriodic(uint64_t periodUs)
+    {
+        return handle_ && esp_timer_start_periodic(handle_, periodUs) == ESP_OK;
+    }
+
+    [[nodiscard]] bool startOnce(uint64_t timeoutUs)
+    {
+        return handle_ && esp_timer_start_once(handle_, timeoutUs) == ESP_OK;
+    }
+
+    void stop()
+    {
+        if (handle_) {
+            esp_timer_stop(handle_);
+        }
+    }
+
+    void reset()
+    {
+        if (!handle_) {
+            return;
+        }
+        esp_timer_stop(handle_);
+        esp_timer_delete(handle_);
+        handle_ = nullptr;
+    }
+
+    [[nodiscard]] esp_timer_handle_t get() const { return handle_; }
+    explicit operator bool() const { return handle_ != nullptr; }
+
+private:
+    esp_timer_handle_t handle_ = nullptr;
+};
+
+// ── esp_event handler instance ─────────────────────────────────────────
+
+/// Owns one `esp_event_handler_instance_t` registration.
+class EventSubscription {
+public:
+    EventSubscription() = default;
+    ~EventSubscription() { reset(); }
+
+    EventSubscription(const EventSubscription&) = delete;
+    EventSubscription& operator=(const EventSubscription&) = delete;
+
+    [[nodiscard]] esp_err_t subscribe(
+        esp_event_base_t base,
+        int32_t id,
+        esp_event_handler_t handler,
+        void* arg)
+    {
+        reset();
+        base_ = base;
+        id_ = id;
+        const esp_err_t err =
+            esp_event_handler_instance_register(base, id, handler, arg, &instance_);
+        if (err != ESP_OK) {
+            instance_ = nullptr;
+        }
+        return err;
+    }
+
+    void reset()
+    {
+        if (!instance_) {
+            return;
+        }
+        esp_event_handler_instance_unregister(base_, id_, instance_);
+        instance_ = nullptr;
+    }
+
+    explicit operator bool() const { return instance_ != nullptr; }
+
+private:
+    esp_event_base_t base_ = nullptr;
+    int32_t id_ = 0;
+    esp_event_handler_instance_t instance_ = nullptr;
 };
 
 } // namespace embed

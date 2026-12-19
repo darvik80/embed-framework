@@ -72,7 +72,7 @@ void OtaService::start()
             .skip_unhandled_events = true
         };
         if (verifyTimer_.create(args)) {
-            esp_timer_start_once(verifyTimer_.get(), 90ULL * 1000 * 1000);
+            (void)verifyTimer_.startOnce(90ULL * 1000 * 1000);
         }
     }
 

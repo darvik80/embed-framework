@@ -2,6 +2,7 @@
 
 #include "embed/bytes.hpp"
 #include "embed/heap.hpp"
+#include "embed/rtos.hpp"
 #include "embed/service.hpp"
 #include "display/gif_animator.hpp"
 
@@ -9,8 +10,6 @@
 #include <cstddef>
 
 #include "esp_lcd_panel_io.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
 
 namespace embed::display {
 
@@ -115,8 +114,8 @@ private:
     embed::heap::CapsBuf presentStore_; ///< owns presentBuf_ (DMA internal)
     uint16_t* softFb_ = nullptr;    ///< native RGB565 back buffer (PSRAM)
     uint16_t* presentBuf_ = nullptr;///< panel-endian DMA strip (internal RAM)
-    mutable SemaphoreHandle_t drawLock_ = nullptr;
-    SemaphoreHandle_t presentDone_ = nullptr;
+    mutable embed::RecursiveMutex drawLock_;
+    embed::BinarySemaphore presentDone_;
     int batch_ = 0;                 ///< >0: compose only, present on batch end
     GifAnimator gifAnim_;
     char currentAsset_[48] = {};    ///< last showAsset() name; skip reload if same

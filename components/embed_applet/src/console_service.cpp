@@ -125,15 +125,12 @@ esp_err_t ConsoleService::enableUart()
         .name = "app_console",
         .skip_unhandled_events = true,
     };
-    esp_err_t err = esp_timer_create(&args, &pollTimer_);
-    if (err == ESP_OK) {
-        err = esp_timer_start_periodic(pollTimer_, kPollUs);
+    esp_err_t err = pollTimer_.create(args) ? ESP_OK : ESP_ERR_NO_MEM;
+    if (err == ESP_OK && !pollTimer_.startPeriodic(kPollUs)) {
+        err = ESP_FAIL;
     }
     if (err != ESP_OK) {
-        if (pollTimer_) {
-            esp_timer_delete(pollTimer_);
-            pollTimer_ = nullptr;
-        }
+        pollTimer_.reset();
         uartEnabled_ = false;
         refreshHooks();
         if (driverOwned_ && uart_is_driver_installed(kPort)) {
@@ -149,11 +146,7 @@ esp_err_t ConsoleService::enableUart()
 
 void ConsoleService::disableUart()
 {
-    if (pollTimer_) {
-        esp_timer_stop(pollTimer_);
-        esp_timer_delete(pollTimer_);
-        pollTimer_ = nullptr;
-    }
+    pollTimer_.reset();
     abortTransfer(false);
     uartQuiet(false, nullptr);
     if (driverOwned_ && uart_is_driver_installed(kPort)) {

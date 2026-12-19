@@ -38,18 +38,14 @@ void NtpService::start()
         .name = "ntp_resync",
         .skip_unhandled_events = true
     };
-    esp_timer_create(&args, &resyncTimer_);
+    (void)resyncTimer_.create(args);
 
     ESP_LOGD(TAG, "start (sync on connect)");
 }
 
 void NtpService::stop()
 {
-    if (resyncTimer_) {
-        esp_timer_stop(resyncTimer_);
-        esp_timer_delete(resyncTimer_);
-        resyncTimer_ = nullptr;
-    }
+    resyncTimer_.reset();
     connectedSlot_.disconnect();
     ntpResponseSlot_.disconnect();
     iot_ = nullptr;
@@ -64,8 +60,8 @@ int64_t NtpService::nowMs() const
 void NtpService::setEnabled(bool on)
 {
     enabled_ = on;
-    if (!on && resyncTimer_) {
-        esp_timer_stop(resyncTimer_);
+    if (!on) {
+        resyncTimer_.stop();
     } else if (on && iot_ && iot_->isConnected()) {
         sendRequest();
     }
@@ -140,8 +136,8 @@ void NtpService::sendRequest()
 
     // Schedule next resync
     if (resyncTimer_) {
-        esp_timer_stop(resyncTimer_);
-        esp_timer_start_once(resyncTimer_, kResyncIntervalUs);
+        resyncTimer_.stop();
+        (void)resyncTimer_.startOnce(kResyncIntervalUs);
     }
 }
 

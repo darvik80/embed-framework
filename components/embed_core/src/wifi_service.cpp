@@ -63,14 +63,8 @@ void WifiService::stop() {
     if (!wifiInitialized_) return;
     ESP_LOGD(TAG, "stop");
 
-    if (wifiEventHandler_) {
-        esp_event_handler_instance_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, wifiEventHandler_);
-        wifiEventHandler_ = nullptr;
-    }
-    if (ipEventHandler_) {
-        esp_event_handler_instance_unregister(IP_EVENT, ESP_EVENT_ANY_ID, ipEventHandler_);
-        ipEventHandler_ = nullptr;
-    }
+    wifiEventHandler_.reset();
+    ipEventHandler_.reset();
 
     esp_wifi_stop();
     esp_wifi_deinit();
@@ -92,18 +86,16 @@ void WifiService::ipEventHandler(void* arg, esp_event_base_t /*event_base*/,
 esp_err_t WifiService::initEventLoop() {
     // Default event loop is created by EventLoop::init() in app_main.
     // Register WiFi event handler on default event loop
-    esp_err_t ret = esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID,
-                                               &wifiEventHandler, this,
-                                               &wifiEventHandler_);
+    esp_err_t ret = wifiEventHandler_.subscribe(
+        WIFI_EVENT, ESP_EVENT_ANY_ID, &wifiEventHandler, this);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "wifi handler: %s", esp_err_to_name(ret));
         return ret;
     }
 
     // Register IP event handler on default event loop
-    ret = esp_event_handler_instance_register(IP_EVENT, ESP_EVENT_ANY_ID,
-                                               &ipEventHandler, this,
-                                               &ipEventHandler_);
+    ret = ipEventHandler_.subscribe(
+        IP_EVENT, ESP_EVENT_ANY_ID, &ipEventHandler, this);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "ip handler: %s", esp_err_to_name(ret));
         return ret;

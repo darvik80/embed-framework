@@ -51,28 +51,24 @@ void MetricsService::start() {
         .name = "metrics_timer",
         .skip_unhandled_events = true
     };
-    esp_timer_create(&args, &timer_);
+    (void)timer_.create(args);
     restartTimer();
 }
 
 void MetricsService::stop() {
-    if (timer_) {
-        esp_timer_stop(timer_);
-        esp_timer_delete(timer_);
-        timer_ = nullptr;
-    }
+    timer_.reset();
 }
 
 void MetricsService::restartTimer() {
     if (!timer_) {
         return;
     }
-    esp_timer_stop(timer_);
+    timer_.stop();
     if (!collectEnabled_) {
         return;
     }
     const uint32_t ms = intervalMs_ < 1000 ? 1000 : intervalMs_;
-    esp_timer_start_periodic(timer_, static_cast<uint64_t>(ms) * 1000ULL);
+    (void)timer_.startPeriodic(static_cast<uint64_t>(ms) * 1000ULL);
 }
 
 void MetricsService::setIntervalMs(uint32_t intervalMs) {

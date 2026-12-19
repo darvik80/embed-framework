@@ -103,7 +103,7 @@ public:
 
 private:
     // Timer
-    esp_timer_handle_t timer_ = nullptr;
+    EspTimer timer_;
     uint32_t intervalMs_ = 10000;
     bool collectEnabled_ = true;
     static void timerCallback(void* arg);

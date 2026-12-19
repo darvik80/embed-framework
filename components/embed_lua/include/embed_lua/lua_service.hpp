@@ -4,9 +4,6 @@
 #include "embed_applet/capability.hpp"
 
 #include "esp_err.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
-#include "freertos/task.h"
 
 #include <cstdint>
 #include <string>
@@ -43,9 +40,9 @@ public:
 private:
     applet::State state_ = applet::State::Stopped;
     lua_State* L_ = nullptr;
-    TaskHandle_t task_ = nullptr;
-    bool taskExtStack_ = false;
-    QueueHandle_t queue_ = nullptr;
+    Task task_;
+    Queue queue_;
+    volatile bool taskIdle_ = true;
     char fail_[64]{};
     uint32_t memLimit_ = 64 * 1024;
     uint32_t tickBudget_ = 100000;

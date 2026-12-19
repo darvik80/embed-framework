@@ -65,7 +65,7 @@ private:
     applet::State state_ = applet::State::Stopped;
     Config cfg_{};
     int frame_ = 0;
-    esp_timer_handle_t timer_ = nullptr;
+    EspTimer timer_;
     char fail_[48]{};
 
     void loadDefaults();

@@ -12,17 +12,17 @@ ConnectionPool& ConnectionPool::instance() {
 
 ConnectionPool::ConnectionPool() {
 #if EMBED_THREAD_SAFE
-    mutex_ = xSemaphoreCreateMutex();
+    (void)mutex_.create();
 #endif
 }
 
 #if EMBED_THREAD_SAFE
 void ConnectionPool::lock() const {
-    if (mutex_) xSemaphoreTake(mutex_, portMAX_DELAY);
+    mutex_.lock();
 }
 
 void ConnectionPool::unlock() const {
-    if (mutex_) xSemaphoreGive(mutex_);
+    mutex_.unlock();
 }
 #endif
 

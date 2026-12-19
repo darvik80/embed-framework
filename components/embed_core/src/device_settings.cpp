@@ -1,6 +1,7 @@
 #include "embed_core/device_settings.hpp"
 #include "embed_core/nvs_store.hpp"
-#include "embed/heap.hpp"
+#include "embed/rtos.hpp"
+#include "embed/sync.hpp"
 
 #include "driver/gpio.h"
 #include "esp_attr.h"
@@ -263,7 +264,7 @@ bool factoryResetGpioHeld()
     return resetGpioLow();
 }
 
-static bool s_gpioWatchExtStack = false;
+static Task s_gpioWatch;
 
 static void gpioWatchTask(void* /*arg*/)
 {
@@ -282,7 +283,7 @@ static void gpioWatchTask(void* /*arg*/)
                 if (factoryResetSettings() == ESP_OK) {
                     scheduleReboot(300);
                 }
-                embed::heap::deleteSelf(s_gpioWatchExtStack);
+                vTaskSuspend(nullptr);
                 return;
             }
         } else if (holding) {
@@ -303,8 +304,7 @@ void startFactoryResetGpioWatch()
         return;
     }
     started = true;
-    (void)embed::heap::createPreferPsram(
-        gpioWatchTask, "rst_gpio", 4096, nullptr, 4, nullptr, &s_gpioWatchExtStack);
+    s_gpioWatch = Task::create(gpioWatchTask, "rst_gpio", 4096, nullptr, 4);
 }
 
 void scheduleReboot(uint32_t delayMs)
@@ -312,17 +312,15 @@ void scheduleReboot(uint32_t delayMs)
     // ESP_LOG + esp_restart need headroom; 2 KiB overflowed under flash-encrypt.
     // One-shot: ignore further scheduleReboot while a reboot task is already armed.
     // Task never returns (esp_restart) — no deleteSelf needed.
-    static TaskHandle_t handle = nullptr;
-    if (handle != nullptr) {
+    static Task handle;
+    if (handle) {
         ESP_LOGW(TAG, "reboot already scheduled — ignore delay=%lu",
                  static_cast<unsigned long>(delayMs));
         return;
     }
-    bool ext = false;
-    if (embed::heap::createPreferPsram(
-            rebootTask, "reboot", 4096, reinterpret_cast<void*>(delayMs), 5,
-            &handle, &ext) != pdPASS) {
-        handle = nullptr;
+    handle = Task::create(
+        rebootTask, "reboot", 4096, reinterpret_cast<void*>(delayMs), 5);
+    if (!handle) {
         ESP_LOGE(TAG, "reboot task create failed");
     }
 }
@@ -348,7 +346,7 @@ struct RstBurst {
 };
 
 RTC_NOINIT_ATTR static RstBurst s_rstBurst;
-static esp_timer_handle_t s_rstClearTimer = nullptr;
+static EspTimer s_rstClearTimer;
 
 static const char* resetReasonName(esp_reset_reason_t r)
 {
@@ -466,14 +464,14 @@ bool checkRstBurstFactoryReset()
                 .name = "rst_burst",
                 .skip_unhandled_events = true
             };
-            if (esp_timer_create(&args, &s_rstClearTimer) != ESP_OK) {
+            if (!s_rstClearTimer.create(args)) {
                 ESP_LOGW(TAG, "EN/RST clear timer create failed");
                 return false;
             }
         }
-        esp_timer_stop(s_rstClearTimer);
-        esp_timer_start_once(s_rstClearTimer,
-                             static_cast<uint64_t>(kRstBurstClearMs) * 1000ULL);
+        s_rstClearTimer.stop();
+        (void)s_rstClearTimer.startOnce(
+            static_cast<uint64_t>(kRstBurstClearMs) * 1000ULL);
         ESP_LOGD(TAG, "rst need +%lu in %lums",
                  static_cast<unsigned long>(kRstBurstNeed - count),
                  static_cast<unsigned long>(kRstBurstClearMs));

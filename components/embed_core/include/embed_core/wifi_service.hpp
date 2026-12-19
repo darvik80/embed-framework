@@ -198,8 +198,8 @@ private:
 
     // Handler instances for the default ESP-IDF event loop
     // (esp_wifi posts to the default loop, not our custom one)
-    esp_event_handler_instance_t wifiEventHandler_ = nullptr;
-    esp_event_handler_instance_t ipEventHandler_ = nullptr;
+    EventSubscription wifiEventHandler_;
+    EventSubscription ipEventHandler_;
 
     static void wifiEventHandler(void* arg, esp_event_base_t event_base,
                                  int32_t event_id, void* event_data);

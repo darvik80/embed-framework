@@ -163,7 +163,7 @@ private:
     int retryCount_ = 0;
 
     // Reconnect timer
-    esp_timer_handle_t reconnectTimer_ = nullptr;
+    EspTimer reconnectTimer_;
     static void reconnectTimerCallback(void* arg);
 
     // WiFi integration (slots connected in start())
